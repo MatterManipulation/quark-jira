@@ -1,0 +1,28 @@
+/* Not connected: the site and the email, then Matter's card. */
+.jira-connect {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.jira-connect-form {
+  width: min(380px, 100%);
+  display: grid;
+  gap: 12px;
+}
+.jira-connect-form h1 {
+  margin: 0;
+  font-family: var(--matter-font-display);
+  font-size: 1.3rem;
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+.jira-connect-form p {
+  margin: -4px 0 4px;
+  font-size: 0.86rem;
+  color: var(--matter-text-secondary);
+}
+.jira-connect-actions {
+  display: flex;
+  justify-content: flex-end;
+}

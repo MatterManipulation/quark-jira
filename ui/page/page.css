@@ -1,0 +1,529 @@
+/* An issue's page: its head, one quiet line of facts, then what it says,
+   read top to bottom as a conversation is, with its comment box at the foot. */
+.jira-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.jira-page-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 24px 4px;
+}
+.jira-page-names {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.jira-page-key {
+  font-family: var(--matter-font-mono);
+  font-size: 0.74rem;
+  color: var(--matter-text-secondary);
+}
+.jira-page-title {
+  margin: 4px 0 0;
+  font-family: var(--matter-font-display);
+  font-size: 1.3rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--matter-text-strong);
+}
+.jira-page-title-press {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: var(--matter-radius-small);
+  cursor: text;
+}
+.jira-page-title-press:hover {
+  background: var(--matter-hover);
+}
+.jira-page-title-press:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.jira-page-title-field {
+  margin-top: 4px;
+  width: 100%;
+  font-size: 1.1rem;
+}
+.jira-page-actions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+/* One quiet line of what matters, each a press where it acts. */
+.jira-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  padding: 6px 20px 10px;
+  font-size: 0.8rem;
+  color: var(--matter-text-secondary);
+  border-bottom: 1px solid var(--matter-border-subtle);
+}
+.jira-page[data-place="pane"] .jira-facts {
+  padding: 10px 14px;
+}
+.jira-fact,
+.jira-fact-press {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 6px;
+  border-radius: var(--matter-radius-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jira-fact-press {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.jira-fact-press:hover,
+.jira-fact-press[aria-expanded="true"] {
+  background: var(--matter-hover);
+  color: var(--matter-text);
+}
+.jira-fact-press:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.jira-fact-chevron {
+  width: 12px;
+  height: 12px;
+}
+.jira-fact-quiet {
+  font-family: var(--matter-font-mono);
+  font-size: 0.72rem;
+  color: var(--matter-text-faint);
+}
+.jira-fact-parent {
+  max-width: 280px;
+  display: inline-block;
+}
+
+.jira-page-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 24px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.jira-page[data-place="pane"] .jira-page-body {
+  padding: 14px 14px 0;
+}
+.jira-page-body h2 {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--matter-text-secondary);
+}
+
+/* The description, and where it is edited. */
+.jira-description {
+  position: relative;
+}
+.jira-description-edit-press {
+  position: absolute;
+  top: -4px;
+  inset-inline-end: 0;
+  opacity: 0;
+}
+.jira-description:is(:hover, :focus-within) .jira-description-edit-press {
+  opacity: 1;
+}
+.jira-description-add {
+  appearance: none;
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 0.86rem;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: var(--matter-radius-small);
+  cursor: text;
+}
+.jira-description-add:hover {
+  background: var(--matter-hover);
+  color: var(--matter-text);
+}
+.jira-description-add:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.jira-description-edit {
+  display: grid;
+  gap: 6px;
+}
+.jira-description-field {
+  min-height: 160px;
+  font-family: var(--matter-font-mono);
+  font-size: 0.84rem;
+}
+.jira-description-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* A Jira document, in the person's fonts and colours. */
+.jira-doc {
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--matter-text);
+  overflow-wrap: anywhere;
+}
+.jira-doc > :first-child {
+  margin-top: 0;
+}
+.jira-doc > :last-child {
+  margin-bottom: 0;
+}
+.jira-doc p {
+  margin: 0 0 0.6em;
+}
+.jira-doc :is(h2, h3, h4, h5, h6) {
+  margin: 1.1em 0 0.4em;
+  color: var(--matter-text-strong);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.jira-doc h2 {
+  font-size: 1.12rem;
+}
+.jira-doc h3 {
+  font-size: 1rem;
+}
+.jira-doc :is(h4, h5, h6) {
+  font-size: 0.92rem;
+}
+.jira-doc :is(ul, ol) {
+  margin: 0 0 0.6em;
+  padding-inline-start: 1.4em;
+}
+.jira-doc li > p {
+  margin: 0;
+}
+.jira-doc a {
+  color: var(--matter-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.jira-doc code {
+  font-family: var(--matter-font-mono);
+  font-size: 0.86em;
+  padding: 1px 4px;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-sunken);
+}
+.jira-doc pre {
+  margin: 0 0 0.7em;
+  padding: 10px 12px;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-sunken);
+  overflow-x: auto;
+}
+.jira-doc pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 0.82rem;
+}
+.jira-doc blockquote {
+  margin: 0 0 0.7em;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--matter-border);
+  color: var(--matter-text-secondary);
+}
+.jira-doc hr {
+  border: 0;
+  border-top: 1px solid var(--matter-border-subtle);
+  margin: 1em 0;
+}
+.jira-doc-panel {
+  margin: 0 0 0.7em;
+  padding: 8px 12px;
+  border-radius: var(--matter-radius-small);
+  border-inline-start: 3px solid var(--matter-info);
+  background: color-mix(in srgb, var(--matter-info) 8%, transparent);
+}
+.jira-doc-panel[data-kind="warning"] {
+  border-color: var(--matter-warn);
+  background: color-mix(in srgb, var(--matter-warn) 8%, transparent);
+}
+.jira-doc-panel[data-kind="error"] {
+  border-color: var(--matter-danger);
+  background: color-mix(in srgb, var(--matter-danger) 8%, transparent);
+}
+.jira-doc-panel[data-kind="success"] {
+  border-color: var(--matter-ok);
+  background: color-mix(in srgb, var(--matter-ok) 8%, transparent);
+}
+.jira-doc-panel > :last-child {
+  margin-bottom: 0;
+}
+.jira-doc-table {
+  margin: 0 0 0.7em;
+  overflow-x: auto;
+}
+.jira-doc table {
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+.jira-doc :is(th, td) {
+  border: 1px solid var(--matter-border-subtle);
+  padding: 5px 8px;
+  text-align: start;
+  vertical-align: top;
+}
+.jira-doc th {
+  background: var(--matter-sunken);
+  font-weight: 600;
+}
+.jira-doc :is(th, td) > p {
+  margin: 0;
+}
+.jira-doc-mention,
+.jira-doc-lozenge,
+.jira-doc-date {
+  white-space: nowrap;
+}
+.jira-doc-mention {
+  padding: 0 4px;
+  border-radius: var(--matter-radius-pill);
+  background: color-mix(in srgb, var(--matter-accent) 14%, transparent);
+  color: var(--matter-text-strong);
+}
+.jira-doc-lozenge {
+  padding: 0 5px;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-sunken);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.jira-doc-date {
+  padding: 0 4px;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-sunken);
+}
+.jira-doc-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 0.7em;
+}
+.jira-doc-image {
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: var(--matter-radius-small);
+  border: 1px solid var(--matter-border-subtle);
+}
+/* Unseen until it has loaded: a picture that can't be read never shows the
+   browser's broken mark. */
+.jira-doc-image[data-loading] {
+  visibility: hidden;
+  width: 0;
+  height: 0;
+  border: 0;
+}
+.jira-doc-image-wait {
+  display: block;
+  width: 160px;
+  height: 100px;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-sunken);
+}
+.jira-doc-file {
+  font-size: 0.8rem;
+  color: var(--matter-text-secondary);
+}
+.jira-doc .jira-doc-tasks {
+  list-style: none;
+  padding-inline-start: 0;
+}
+.jira-doc-tasks > li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.jira-doc-box {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px var(--matter-text-secondary);
+}
+.jira-doc-tasks > li[data-done] .jira-doc-box {
+  background: var(--matter-ok);
+  box-shadow: none;
+}
+.jira-doc-tasks > li[data-done] > span:last-child {
+  color: var(--matter-text-secondary);
+  text-decoration: line-through;
+}
+.jira-doc-expand {
+  margin: 0 0 0.7em;
+}
+.jira-doc-expand > summary {
+  cursor: pointer;
+  color: var(--matter-text-secondary);
+}
+.jira-doc-layout {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 16px;
+}
+
+/* Children and links: rows that open their issue. */
+.jira-related ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.jira-related-row {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--matter-text);
+  font: inherit;
+  text-align: start;
+  padding: 5px 8px;
+  margin: 0 -8px;
+  border-radius: var(--matter-radius-small);
+  cursor: pointer;
+}
+.jira-related-row:hover {
+  background: var(--matter-hover);
+}
+.jira-related-row:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.jira-related-relation {
+  flex: none;
+  font-size: 0.74rem;
+  color: var(--matter-text-secondary);
+}
+.jira-related-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86rem;
+}
+.jira-related-row > .jira-status {
+  flex: none;
+}
+
+/* The rest of Jira's fields, read only, folded. */
+.jira-more-fields > summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--matter-text-secondary);
+  width: max-content;
+}
+.jira-more-fields > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+  border-radius: var(--matter-radius-small);
+}
+.jira-more-fields dl {
+  display: grid;
+  grid-template-columns: minmax(100px, max-content) 1fr;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+}
+.jira-more-fields dl > div {
+  display: contents;
+}
+.jira-more-fields dt {
+  color: var(--matter-text-secondary);
+}
+.jira-more-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Comments, oldest first, and the box to write one at the foot. */
+.jira-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+}
+.jira-comments > .jira-more {
+  align-self: flex-start;
+  margin-inline-start: -10px;
+}
+.jira-comment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.jira-comment-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.jira-comment-author {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+.jira-comment-time {
+  font-size: 0.74rem;
+  color: var(--matter-text-faint);
+}
+.jira-page-foot {
+  flex: none;
+  padding: 8px 24px 16px;
+}
+.jira-page[data-place="pane"] .jira-page-foot {
+  padding: 8px 14px 12px;
+}
+.jira-comments {
+  padding-bottom: 12px;
+}
+.jira-composer-field {
+  width: 100%;
+  min-height: 38px;
+  max-height: 220px;
+  field-sizing: content;
+}
+
+.jira-nothing-open {
+  height: 100%;
+  display: grid;
+  place-items: center;
+}

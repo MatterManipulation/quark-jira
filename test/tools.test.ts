@@ -1,0 +1,354 @@
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { IssueGluon } from "../src/index.ts";
+import { issuesService } from "../src/service.ts";
+import { doc, ME, SAM, SITE } from "./fake-jira.ts";
+import { connected } from "./support.ts";
+
+const both = { read: true, change: true };
+const gluon = (key: string) => ({ gluon: { kind: "issue", id: key } });
+
+it.effect("an agent reads an issue as its page shows it, in Markdown, with its card attached", () =>
+  Effect.gen(function* () {
+    const { quark, recorded } = yield* connected({ permissions: both });
+    const text = yield* quark.agent.call(issuesService.readIssue, { key: "WEB-214" });
+    expect(text).toContain("# WEB-214: Payment page shows the wrong total after a coupon");
+    for (const line of [
+      "- Status: In Review",
+      "- Type: Bug",
+      `- Assignee: ${ME.displayName}`,
+      "- Priority: High",
+      "- Parent: WEB-200 Checkout redesign",
+      "- Sprint: Sprint 31 (active)",
+      "- Team: Web Platform",
+      "- Moves: Done, In Progress",
+      `- Address: https://${SITE}/browse/WEB-214`,
+    ])
+      expect(text).toContain(line);
+    expect(text).toContain(`**${SAM.displayName}**`);
+    expect(text).toContain("The total is still off by the coupon's tax.");
+    expect(recorded.attached).toEqual([gluon("WEB-214")]);
+  }),
+);
+
+it.effect("a parent's read lists its children", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    const text = yield* quark.agent.call(issuesService.readIssue, { key: "WEB-200" });
+    expect(text).toContain(
+      "## Children\n\n- WEB-214 Payment page shows the wrong total after a coupon (In Review)\n- WEB-221 Cache the price breakdown (In Progress)\n- WEB-230 Move the coupon field above the total (To Do)",
+    );
+  }),
+);
+
+it.effect(
+  "an agent finds your issues by words in their title, parent or team, a page at a time",
+  () =>
+    Effect.gen(function* () {
+      const { quark } = yield* connected({ permissions: both });
+      const byParent = yield* quark.agent.call(issuesService.findIssues, {
+        words: "checkout redesign",
+      });
+      expect(byParent.issues.map((each) => each.key)).toEqual([
+        "WEB-214",
+        "WEB-221",
+        "WEB-230",
+        "WEB-200",
+      ]);
+      expect(byParent.issues[0]).toEqual({
+        key: "WEB-214",
+        title: "Payment page shows the wrong total after a coupon",
+        status: "In Review",
+        parent: "WEB-200 Checkout redesign",
+        team: "Web Platform",
+      });
+      // Whose an issue is shows only where it isn't the person's.
+      const watched = yield* quark.agent.call(issuesService.findIssues, { words: "analytics" });
+      expect(watched.issues[0]).toMatchObject({ key: "WEB-250", assignee: "Sam Carter" });
+      const byTeam = yield* quark.agent.call(issuesService.findIssues, { words: "operations" });
+      expect(byTeam.issues.map((each) => each.key)).toEqual(["OPS-12"]);
+      const yours = yield* quark.agent.call(issuesService.findIssues, {});
+      expect(yours.issues.map((each) => each.key)).toEqual([
+        "WEB-214",
+        "WEB-221",
+        "WEB-200",
+        "WEB-230",
+        "WEB-231",
+        "WEB-240",
+        "WEB-180",
+      ]);
+      expect(yours.next).toBeUndefined();
+    }),
+);
+
+it.effect("JQL runs on the site as written, a page of 25 at a time", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    for (let at = 0; at < 30; at++)
+      site.issues.push({
+        ...site.issue("WEB-180"),
+        key: `OLD-${at + 1}`,
+        summary: `Old coupon ${at}`,
+      });
+    const first = yield* quark.agent.call(issuesService.findIssues, { jql: 'text ~ "old coupon"' });
+    expect(first.issues).toHaveLength(25);
+    expect(first.next).toBe("25");
+    const second = yield* quark.agent.call(issuesService.findIssues, {
+      jql: 'text ~ "old coupon"',
+      next: "25",
+    });
+    expect(second.issues).toHaveLength(5);
+    expect(second.next).toBeUndefined();
+  }),
+);
+
+it.effect(
+  "an agent's changes wait for Jira, answer in a line naming the issue, and attach it",
+  () =>
+    Effect.gen(function* () {
+      const { quark, site, recorded } = yield* connected({ permissions: both });
+      expect(
+        yield* quark.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "in review" }),
+      ).toBe("Moved WEB-221 to In Review.");
+      expect(site.issue("WEB-221").status).toBe("In Review");
+      expect(
+        yield* quark.agent.call(issuesService.assignIssue, { key: "WEB-240", to: "nobody" }),
+      ).toBe("Unassigned WEB-240.");
+      expect(
+        yield* quark.agent.call(issuesService.commentOnIssue, {
+          key: "WEB-214",
+          markdown: "Looking now.",
+        }),
+      ).toBe("Commented on WEB-214.");
+      expect(
+        yield* quark.agent.call(issuesService.editIssue, {
+          key: "WEB-231",
+          title: "Show saved cards first, newest on top",
+          description: "Sort by **last used**.",
+        }),
+      ).toBe("Edited WEB-231's title and description.");
+      expect(site.issue("WEB-231").summary).toBe("Show saved cards first, newest on top");
+      expect(yield* quark.agent.call(issuesService.createIssue, { title: "Coupon tax test" })).toBe(
+        "Created WEB-109, a Task in WEB, assigned to the person.",
+      );
+      expect(
+        yield* quark.agent.call(issuesService.snoozeIssue, {
+          key: "WEB-240",
+          until: "2026-11-17T09:00:00Z",
+        }),
+      ).toBe("Snoozed WEB-240 until 2026-11-17T09:00:00.000Z.");
+      expect(yield* quark.agent.call(issuesService.wakeIssue, { key: "WEB-240" })).toBe(
+        "Woke WEB-240.",
+      );
+      expect(yield* quark.agent.call(issuesService.setUpNext, { key: "WEB-180", on: true })).toBe(
+        "Put WEB-180 up next.",
+      );
+      expect(recorded.attached).toEqual(
+        ["WEB-221", "WEB-240", "WEB-214", "WEB-231", "WEB-109", "WEB-240"].map(gluon),
+      );
+    }),
+);
+
+it.effect("a move the workflow doesn't allow fails with the moves it does", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    const failed = yield* Effect.flip(
+      quark.agent.call(issuesService.moveIssue, { key: "WEB-230", to: "In Review" }),
+    );
+    expect(failed).toMatchObject({
+      _tag: "MOVE_NOT_ALLOWED",
+      message: "WEB-230 can't move to In Review from where it is.",
+      guidance: "Its workflow allows: In Progress, Done.",
+    });
+  }),
+);
+
+it.effect("an issue nobody can see says to find it first", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    const failed = yield* Effect.flip(
+      quark.agent.call(issuesService.readIssue, { key: "WEB-9999" }),
+    );
+    expect(failed).toMatchObject({
+      _tag: "NO_SUCH_ISSUE",
+      message: "There's no issue WEB-9999 you can see.",
+    });
+    const raw = yield* quark.agent.mcp("matter_quark_read_issue", { key: "WEB-9999" });
+    expect(JSON.stringify(raw)).toContain("find_issues");
+  }),
+);
+
+it.effect("each change says itself in a line before the person approves it", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    const said = {
+      move: yield* quark.agent.describe(issuesService.moveIssue, { key: "WEB-214", to: "Done" }),
+      comment: yield* quark.agent.describe(issuesService.commentOnIssue, {
+        key: "WEB-214",
+        markdown: "The rounding is fixed in the branch.",
+      }),
+      create: yield* quark.agent.describe(issuesService.createIssue, {
+        title: "Coupon tax test",
+        project: "WEB",
+        type: "Task",
+      }),
+      assign: yield* quark.agent.describe(issuesService.assignIssue, { key: "WEB-214", to: "me" }),
+      edit: yield* quark.agent.describe(issuesService.editIssue, {
+        key: "WEB-214",
+        title: "Coupon total",
+      }),
+    };
+    expect(said).toEqual({
+      move: "Move WEB-214 to Done",
+      comment: "Comment on WEB-214: The rounding is fixed in the branch.",
+      create: "Create Task in WEB: Coupon tax test",
+      assign: "Assign WEB-214 to you",
+      edit: "Rename WEB-214 to Coupon total",
+    });
+  }),
+);
+
+it.effect("tools wait for the person's allowed actions, which start off", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected();
+    const read = yield* Effect.flip(quark.agent.call(issuesService.readIssue, { key: "WEB-214" }));
+    expect(read).toMatchObject({ code: "PERMISSION_OFF" });
+    yield* quark.permit("read", true);
+    yield* quark.agent.call(issuesService.readIssue, { key: "WEB-214" });
+    const move = yield* Effect.flip(
+      quark.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "Done" }),
+    );
+    expect(move).toMatchObject({ code: "PERMISSION_OFF" });
+  }),
+);
+
+it.effect("an issue held elsewhere is its title, its key and state, and whether it needs you", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    expect(yield* quark.call(IssueGluon.describe, { id: "WEB-214" })).toEqual({
+      title: "Payment page shows the wrong total after a coupon",
+      status: "WEB-214 · In Review",
+      needsYou: true,
+    });
+    expect(yield* quark.call(IssueGluon.describe, { id: "WEB-221" })).toEqual({
+      title: "Cache the price breakdown",
+      status: "WEB-221 · In Progress",
+    });
+    const found = yield* quark.call(IssueGluon.find, { query: "coupon", limit: 2 });
+    expect(found).toEqual({
+      items: [
+        { id: "WEB-214", title: "Payment page shows the wrong total after a coupon" },
+        { id: "WEB-230", title: "Move the coupon field above the total" },
+      ],
+      more: false,
+    });
+    const unknown = yield* Effect.flip(quark.call(IssueGluon.describe, { id: "OPS-1" }));
+    expect(unknown).toMatchObject({ _tag: "ISSUE_NOT_LOADED" });
+  }),
+);
+
+it.effect("an agent opens the window at an issue", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    yield* quark.agent.call(issuesService.openIssue, { key: "WEB-214" });
+    expect(quark.opened).toContainEqual({ view: "inbox", props: { key: "WEB-214" } });
+  }),
+);
+
+it.effect("not connected, every tool says the person connects the site in Jira's window", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    yield* quark.call(issuesService.disconnect);
+    const failed = yield* Effect.flip(quark.agent.call(issuesService.findIssues, {}));
+    expect(failed).toMatchObject({
+      _tag: "NOT_CONNECTED",
+      message: "Jira isn't connected.",
+      guidance: "Connect your site in Jira's window.",
+    });
+    void doc;
+  }),
+);
+
+it.effect(
+  "edit_issue keeps a description Markdown can't carry, refusing as the window does and saying what it holds",
+  () =>
+    Effect.gen(function* () {
+      const { quark, site } = yield* connected({ permissions: both });
+      const held = {
+        type: "doc",
+        version: 1,
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Ask " },
+              { type: "mention", attrs: { id: SAM.accountId, text: "@Sam Carter" } },
+            ],
+          },
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "Coupon" }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      site.issue("WEB-231").description = held;
+      const words =
+        "WEB-231's description holds a mention and a table, which Markdown can't carry.";
+      for (const description of ["Just text.", ""]) {
+        const refused = yield* Effect.flip(
+          quark.agent.call(issuesService.editIssue, { key: "WEB-231", description }),
+        );
+        expect(refused).toMatchObject({ code: "DESCRIPTION_BEYOND_MARKDOWN", message: words });
+      }
+      // The window's door is the same rule, in the same words.
+      const window = yield* Effect.flip(
+        quark.call(issuesService.setDescription, { key: "WEB-231", markdown: "Just text." }),
+      );
+      expect(window).toMatchObject({ message: words });
+      expect(site.issue("WEB-231").description).toEqual(held);
+      // Its title still changes.
+      expect(
+        yield* quark.agent.call(issuesService.editIssue, { key: "WEB-231", title: "Cards first" }),
+      ).toBe("Edited WEB-231's title.");
+      // A description Markdown carries whole is replaced.
+      site.issue("WEB-231").description = doc("Sort by date.");
+      expect(
+        yield* quark.agent.call(issuesService.editIssue, {
+          key: "WEB-231",
+          description: "Sort by **last used**.",
+        }),
+      ).toBe("Edited WEB-231's description.");
+      expect(site.issue("WEB-231").description).toMatchObject({ type: "doc" });
+      expect(site.issue("WEB-231").description).not.toEqual(doc("Sort by date."));
+    }),
+);
+
+it.effect(
+  "edit_issue doesn't write a description once the person turned changing off while it read",
+  () =>
+    Effect.gen(function* () {
+      const { quark, site } = yield* connected({ permissions: both });
+      site.issue("WEB-231").description = doc("Sort by date.");
+      // The person turns the allowed action off while the description is read.
+      site.before = (request) =>
+        request.method === "GET" && request.url.includes("/issue/WEB-231?fields=description")
+          ? Effect.orDie(quark.permit("change", false))
+          : Effect.void;
+      const refused = yield* Effect.flip(
+        quark.agent.call(issuesService.editIssue, { key: "WEB-231", description: "After." }),
+      );
+      expect(refused).toMatchObject({ code: "PERMISSION_OFF" });
+      expect(site.issue("WEB-231").description).toEqual(doc("Sort by date."));
+      expect(site.asked.some((asked) => asked.method === "PUT")).toBe(false);
+    }),
+);

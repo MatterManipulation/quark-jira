@@ -1,0 +1,95 @@
+/* What a search found, under its call. */
+.jira-found ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.jira-found-row {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--matter-text);
+  font: inherit;
+  text-align: start;
+  padding: 5px 8px;
+  border-radius: var(--matter-radius-small);
+  cursor: pointer;
+}
+.jira-found-row:hover {
+  background: var(--matter-hover);
+}
+.jira-found-row:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.jira-found-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86rem;
+  color: var(--matter-text-strong);
+}
+.jira-found-parent {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.74rem;
+  color: var(--matter-text-secondary);
+}
+.jira-found-row > .jira-status {
+  flex: none;
+  margin-inline-start: auto;
+}
+.jira-found-more,
+.jira-found-none {
+  margin: 4px 8px 0;
+  font-size: 0.78rem;
+  color: var(--matter-text-secondary);
+}
+.jira-found-failed {
+  margin: 4px 8px 0;
+  font-size: 0.78rem;
+  color: var(--matter-danger);
+}
+
+/* The site, quiet at the sidebar's foot: its menu opens it or disconnects. */
+.jira-sidebar-foot {
+  display: flex;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--matter-border-subtle);
+}
+.jira-site {
+  appearance: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 0.76rem;
+  padding: 4px 6px;
+  border-radius: var(--matter-radius-small);
+  cursor: pointer;
+}
+.jira-site:hover,
+.jira-site[aria-expanded="true"] {
+  background: var(--matter-hover);
+  color: var(--matter-text);
+}
+.jira-site:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}

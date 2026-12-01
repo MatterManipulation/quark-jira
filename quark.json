@@ -1,0 +1,50 @@
+{
+  "id": "jira",
+  "title": "Jira",
+  "version": "0.1.0",
+  "kit": "2026.11.30.14",
+  "description": "Your Jira issues as an inbox: what needs you first, what you work on next, and each issue to read, answer and move on.",
+  "window": {
+    "width": 1100,
+    "height": 720
+  },
+  "permissions": [
+    {
+      "id": "read",
+      "title": "Read your issues"
+    },
+    {
+      "id": "change",
+      "title": "Change your issues"
+    }
+  ],
+  "secrets": [
+    {
+      "key": "token",
+      "title": "Atlassian API token",
+      "description": "The token Jira reads and changes your issues with, sent only to Atlassian. You type it when you connect your site in Jira's window."
+    }
+  ],
+  "guides": [
+    {
+      "title": "Your issues, in order",
+      "body": "The list holds the issues assigned to you. **Needs you** comes first: an issue someone assigned to you, mentioned you in or commented on since you last looked. Then **In progress** and **Up next**, your active sprint's issues first. **Backlog**, **Snoozed** and **Done recently** stay folded until you open them. Open an issue to read it, answer it at its foot, and move it on."
+    },
+    {
+      "title": "Quick buttons",
+      "body": "Point at a row for its next move in your workflow, by the name your workflow gives it (Start) or as Move to and where (Move to Done), and Snooze. On a backlog issue, **Up next** pulls it up. A right click, or the menu key, offers every move, assigning, copying its key or link, and opening it in Jira. Every change shows at once and says itself at the sidebar's foot for ten seconds, with Undo where it can go back: a move gets Undo once Jira has it, and only where the workflow moves the issue back to where it was."
+    },
+    {
+      "title": "Keys",
+      "body": "Up and Down (or J and K) move through the list, Enter opens the issue, C starts a new one and / searches. Type an issue's key in the search to open it. The commands with modifier keys are in Settings → General → Shortcuts."
+    },
+    {
+      "title": "New issue in one line",
+      "body": "Type a title in the box at the list's head and press Enter: the issue is made in the project and type you used last, assigned to you. Press the project beside the box to change them. Write its description on its page."
+    },
+    {
+      "title": "Connecting",
+      "body": "Jira needs your site's address, your Atlassian account's email and an API token with the scopes `read:jira-user`, `read:jira-work` and `write:jira-work`, made at id.atlassian.com. Matter keeps the token unencrypted among its files on this computer, where programs running as you can read it, and sends it only to Atlassian."
+    }
+  ]
+}

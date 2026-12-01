@@ -1,0 +1,281 @@
+// One snapshot of your issues, which the list, the gluons and the tools all
+// read: refreshed by one search on the quark's pace while something of it
+// is on screen (or when an agent asks and it is older than the pace), and
+// an issue at a time after a change to it. What asks for you on an issue
+// (comments, mentions, assignments) is read only for issues that changed.
+import type { StateWriteFailed } from "@matter/sdk";
+import type { GluonChanges, Palette } from "@matter/sdk/backend";
+import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
+import { requests } from "./jira/api.ts";
+import {
+  activityOf,
+  customFields,
+  decodeIssue,
+  decodePage,
+  issueOf,
+  LIST_FIELDS,
+} from "./jira/wire.ts";
+import type { Activity, Connection, Issue, Person, Status } from "./model.ts";
+import type { Session } from "./session.ts";
+
+/** The list's pace: a check this long after the last ended. */
+export const PACE = "2 minutes";
+/** The most issues the snapshot holds, and a page of them. */
+export const MOST = 400;
+const PAGE = 100;
+/** The most issues one read of what asked for you covers. */
+const ACTIVITY_PAGE = 50;
+
+/** Yours (open, or done in the last day), and those you watch or reported
+ * that are still open, the last changed first. */
+export const SNAPSHOT_JQL =
+  "(assignee = currentUser() AND (statusCategory != Done OR statusCategoryChangedDate >= -1d)) OR ((watcher = currentUser() OR reporter = currentUser()) AND statusCategory != Done) ORDER BY updated DESC";
+
+/** What a publish tells: Matter's search and the held issues. */
+export type Told = Palette | GluonChanges;
+
+/** A change of yours on its way to Jira, shown on the issue meanwhile. */
+export interface Pending {
+  readonly status?: Status;
+  readonly assignee?: Person | null;
+}
+
+/** The issue with its pending change drawn on it. */
+export const withPending = (issue: Issue, pending: Pending | undefined, now: number): Issue => {
+  if (pending === undefined) return issue;
+  const status = pending.status ?? issue.status;
+  return {
+    ...issue,
+    status,
+    // Its moves from the new status are Jira's to say, once it has it.
+    moves: pending.status === undefined ? issue.moves : [],
+    categoryChanged: status.category === issue.status.category ? issue.categoryChanged : now,
+    assignee: pending.assignee === undefined ? issue.assignee : pending.assignee,
+  };
+};
+
+/** The newer of two reads of one issue, by when Jira says it last changed;
+ * the later read where they agree. */
+export const newer = (before: Issue | undefined, after: Issue): Issue =>
+  before !== undefined && before.updated > after.updated ? before : after;
+
+/** The keys of `next` that are new or changed since `before`. */
+export const changedKeys = (before: ReadonlyMap<string, Issue>, next: readonly Issue[]) =>
+  next.filter((issue) => before.get(issue.key)?.updated !== issue.updated).map(({ key }) => key);
+
+export interface SnapshotStates {
+  readonly issues: {
+    readonly set: (value: readonly Issue[]) => Effect.Effect<void, StateWriteFailed>;
+  };
+  readonly activity: {
+    readonly change: (
+      draft: (value: Record<string, Activity[]>) => void,
+    ) => Effect.Effect<void, StateWriteFailed>;
+  };
+}
+
+export const makeSnapshot = (
+  session: Session,
+  states: SnapshotStates,
+  /** Told after each publish: gluons, the palette. */
+  published: (issues: readonly Issue[]) => Effect.Effect<void, never, Told>,
+  now: Effect.Effect<number>,
+) =>
+  Effect.gen(function* () {
+    const base = yield* Ref.make<ReadonlyMap<string, Issue>>(new Map());
+    const pending = yield* Ref.make<ReadonlyMap<string, Pending>>(new Map());
+    /** Issues read for a page or an agent beyond the snapshot, by key. */
+    const read = yield* Ref.make<ReadonlyMap<string, Issue>>(new Map());
+
+    const shown = Effect.gen(function* () {
+      const at = yield* now;
+      const changes = yield* Ref.get(pending);
+      return [...(yield* Ref.get(base)).values()].map((issue) =>
+        withPending(issue, changes.get(issue.key), at),
+      );
+    });
+
+    const publish = Effect.gen(function* () {
+      const issues = yield* shown;
+      yield* states.issues.set(issues).pipe(Effect.orDie);
+      yield* published(issues);
+    });
+
+    const fieldsFor = (connection: Connection) => [
+      ...LIST_FIELDS,
+      ...customFields(connection.fields),
+    ];
+
+    /** What asked for you on `keys`, read in pages of fifty. */
+    const readActivity = (connection: Connection, keys: readonly string[]) =>
+      Effect.forEach(
+        Array.from({ length: Math.ceil(keys.length / ACTIVITY_PAGE) }, (_, at) =>
+          keys.slice(at * ACTIVITY_PAGE, (at + 1) * ACTIVITY_PAGE),
+        ),
+        (some) =>
+          Effect.gen(function* () {
+            const answer = yield* decodePage(
+              yield* session.ask(
+                requests.search({
+                  jql: `key in (${some.join(",")})`,
+                  fields: ["comment", "reporter", "created"],
+                  expand: "changelog",
+                  max: ACTIVITY_PAGE,
+                }),
+              ),
+              "your issues' comments",
+            );
+            const found = answer.issues.flatMap(
+              (raw) => activityOf(raw, connection.me.accountId) ?? [],
+            );
+            yield* states.activity
+              .change((draft) => {
+                for (const { key, activity } of found) draft[key] = activity;
+              })
+              .pipe(Effect.orDie);
+          }),
+        { discard: true },
+      );
+
+    /** One check: the search, a page at a time to `MOST`. */
+    const check = Effect.gen(function* () {
+      const connection = yield* session.connection;
+      const issues: Issue[] = [];
+      let next: string | undefined;
+      do {
+        const answer = yield* decodePage(
+          yield* session.ask(
+            requests.search({
+              jql: SNAPSHOT_JQL,
+              fields: fieldsFor(connection),
+              expand: "transitions",
+              max: PAGE,
+              next,
+            }),
+          ),
+          "your issues",
+        );
+        issues.push(...answer.issues.flatMap((raw) => issueOf(raw, connection.fields) ?? []));
+        next = answer.nextPageToken ?? undefined;
+      } while (next !== undefined && issues.length < MOST);
+      const before = yield* Ref.get(base);
+      const mine = issues.filter(
+        (issue) =>
+          issue.assignee?.accountId === connection.me.accountId && issue.status.category !== "done",
+      );
+      const changed = new Set(changedKeys(before, mine));
+      // A search that began before a change reread its issue must not undo
+      // what that reread kept: the newer of the two wins.
+      yield* Ref.update(
+        base,
+        (was) => new Map(issues.map((issue) => [issue.key, newer(was.get(issue.key), issue)])),
+      );
+      yield* readActivity(
+        connection,
+        mine.filter((issue) => changed.has(issue.key)).map(({ key }) => key),
+      );
+      yield* publish;
+      return issues.length;
+    });
+
+    /** Keeps a freshly read issue where the snapshot holds it (or, with
+     * `add`, where it doesn't yet: one just made), unless the snapshot's is
+     * newer; and as the last read of it beyond the snapshot. */
+    const offer = (issue: Issue, add = false) =>
+      Effect.gen(function* () {
+        const was = yield* Ref.get(base);
+        yield* Ref.update(read, (each) => new Map(each).set(issue.key, issue));
+        if (!add && !was.has(issue.key)) return;
+        const kept = newer(was.get(issue.key), issue);
+        if (kept === was.get(issue.key)) return;
+        yield* Ref.set(base, new Map(was).set(issue.key, kept));
+        yield* publish;
+      });
+
+    /** Reads one issue again, after a change to it, into the snapshot. */
+    const refreshOne = (key: string, add = false) =>
+      Effect.gen(function* () {
+        const connection = yield* session.connection;
+        const issue = yield* decodeIssue(
+          yield* session.ask(requests.issue(key, fieldsFor(connection), "transitions")),
+          connection.fields,
+          key,
+        );
+        yield* offer(issue, add);
+        return issue;
+      });
+
+    /** The issue as Jira last said it, without changes on their way. */
+    const settled = (key: string) =>
+      Effect.map(
+        Effect.all([Ref.get(base), Ref.get(read)]),
+        ([inBase, inRead]) => inBase.get(key) ?? inRead.get(key),
+      );
+
+    /** The issue as shown now: as Jira last said it, with changes on their way. */
+    const known = (key: string) =>
+      Effect.gen(function* () {
+        const at = yield* now;
+        const issue = yield* settled(key);
+        return issue === undefined
+          ? undefined
+          : withPending(issue, (yield* Ref.get(pending)).get(key), at);
+      });
+
+    /** Shows `change` on the issue until `settle` takes it back. */
+    const setPending = (key: string, change: Pending) =>
+      Effect.andThen(
+        Ref.update(pending, (was) => new Map(was).set(key, { ...was.get(key), ...change })),
+        publish,
+      );
+
+    /** Takes back the fields `change` set, where a later change hasn't set
+     * them again since: each change owns only its own overlay. */
+    const settle = (key: string, change: Pending) =>
+      Effect.andThen(
+        Ref.update(pending, (was) => {
+          const now = was.get(key);
+          if (now === undefined) return was;
+          const left: { status?: Pending["status"]; assignee?: Pending["assignee"] } = { ...now };
+          if (change.status !== undefined && Object.is(now.status, change.status))
+            delete left.status;
+          if (change.assignee !== undefined && Object.is(now.assignee, change.assignee))
+            delete left.assignee;
+          const next = new Map(was);
+          if (Object.keys(left).length === 0) next.delete(key);
+          else next.set(key, left);
+          return next;
+        }),
+        publish,
+      );
+
+    const remember = (issue: Issue) => offer(issue);
+
+    const clear = Effect.gen(function* () {
+      yield* Ref.set(base, new Map());
+      yield* Ref.set(pending, new Map());
+      yield* Ref.set(read, new Map());
+      yield* states.activity
+        .change((draft) => {
+          for (const key of Object.keys(draft)) delete draft[key];
+        })
+        .pipe(Effect.orDie);
+      yield* publish;
+    });
+
+    return {
+      check,
+      refreshOne,
+      known,
+      settled,
+      setPending,
+      settle,
+      remember,
+      clear,
+      fieldsFor,
+      shown,
+    };
+  });
+
+export type Snapshot = Effect.Success<ReturnType<typeof makeSnapshot>>;

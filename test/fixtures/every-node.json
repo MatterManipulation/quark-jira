@@ -1,0 +1,203 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "heading",
+      "attrs": { "level": 1 },
+      "content": [{ "type": "text", "text": "Coupon totals" }]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "text": "Paid " },
+        { "type": "text", "text": "twice", "marks": [{ "type": "strong" }] },
+        { "type": "text", "text": " with " },
+        { "type": "text", "text": "a", "marks": [{ "type": "em" }] },
+        { "type": "text", "text": " " },
+        { "type": "text", "text": "code", "marks": [{ "type": "code" }] },
+        { "type": "text", "text": " " },
+        { "type": "text", "text": "bug", "marks": [{ "type": "strike" }] },
+        { "type": "text", "text": " and a " },
+        {
+          "type": "text",
+          "text": "link",
+          "marks": [{ "type": "link", "attrs": { "href": "https://example.com" } }]
+        },
+        { "type": "text", "text": "." },
+        { "type": "hardBreak" },
+        {
+          "type": "text",
+          "text": "Next line, ",
+          "marks": [
+            { "type": "underline" },
+            { "type": "textColor", "attrs": { "color": "#97a0af" } }
+          ]
+        },
+        {
+          "type": "mention",
+          "attrs": { "id": "5b10ac8d82e05b22cc7d4ef5", "text": "Sam Carter", "accessLevel": "" }
+        },
+        { "type": "text", "text": " " },
+        { "type": "emoji", "attrs": { "shortName": ":thumbsup:", "id": "1f44d", "text": "👍" } },
+        { "type": "text", "text": " " },
+        { "type": "inlineCard", "attrs": { "url": "https://acme.atlassian.net/browse/WEB-1" } },
+        { "type": "text", "text": " " },
+        { "type": "date", "attrs": { "timestamp": "1794787200000" } },
+        { "type": "text", "text": " " },
+        { "type": "status", "attrs": { "text": "IN REVIEW", "color": "blue", "localId": "a" } }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "one" }] }]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "two" }] },
+            {
+              "type": "orderedList",
+              "content": [
+                {
+                  "type": "listItem",
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "nested" }] }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "orderedList",
+      "attrs": { "order": 3 },
+      "content": [
+        {
+          "type": "listItem",
+          "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "three" }] }]
+        },
+        {
+          "type": "listItem",
+          "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "four" }] }]
+        }
+      ]
+    },
+    {
+      "type": "codeBlock",
+      "attrs": { "language": "ts" },
+      "content": [{ "type": "text", "text": "const total = 1;" }]
+    },
+    {
+      "type": "blockquote",
+      "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "quoted" }] }]
+    },
+    {
+      "type": "panel",
+      "attrs": { "panelType": "warning" },
+      "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "Check the tax." }] }
+      ]
+    },
+    { "type": "rule" },
+    {
+      "type": "table",
+      "attrs": { "isNumberColumnEnabled": false, "layout": "default" },
+      "content": [
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableHeader",
+              "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Name" }] }]
+            },
+            {
+              "type": "tableHeader",
+              "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Total" }] }]
+            }
+          ]
+        },
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "Coupon" }] }
+              ]
+            },
+            {
+              "type": "tableCell",
+              "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "10 | 12" }] }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "expand",
+      "attrs": { "title": "Details" },
+      "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Hidden words" }] }]
+    },
+    {
+      "type": "mediaGroup",
+      "content": [
+        {
+          "type": "media",
+          "attrs": { "type": "file", "id": "6e7c7f2c-1a2b", "collection": "", "alt": "screen.png" }
+        },
+        {
+          "type": "media",
+          "attrs": { "type": "external", "url": "https://example.com/d.png", "alt": "diagram" }
+        }
+      ]
+    },
+    { "type": "blockCard", "attrs": { "url": "https://example.com/card" } },
+    {
+      "type": "taskList",
+      "attrs": { "localId": "t" },
+      "content": [
+        {
+          "type": "taskItem",
+          "attrs": { "localId": "1", "state": "DONE" },
+          "content": [{ "type": "text", "text": "Fix it" }]
+        },
+        {
+          "type": "taskItem",
+          "attrs": { "localId": "2", "state": "TODO" },
+          "content": [{ "type": "text", "text": "Ship it" }]
+        }
+      ]
+    },
+    {
+      "type": "decisionList",
+      "attrs": { "localId": "d" },
+      "content": [
+        {
+          "type": "decisionItem",
+          "attrs": { "localId": "1", "state": "DECIDED" },
+          "content": [{ "type": "text", "text": "Ship on Monday" }]
+        }
+      ]
+    },
+    {
+      "type": "layoutSection",
+      "content": [
+        {
+          "type": "layoutColumn",
+          "attrs": { "width": 50 },
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "Inside a layout" }] }
+          ]
+        }
+      ]
+    }
+  ]
+}
