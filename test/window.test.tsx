@@ -773,8 +773,12 @@ test("an issue opened large from a conversation on a phone keeps the person's wo
   expect(container.textContent).toContain(CHANGED);
   await act(async () => press(named(container, "Cancel")));
   const field = container.querySelector<HTMLTextAreaElement>("textarea.jira-composer-field");
+  // Its Enter is a new line there: Send, once there is something to send, sends it.
+  expect(named(container, "Send")).toBeUndefined();
   await write(field as HTMLTextAreaElement, "One\ntwo");
   await strike(field, "Enter");
+  expect(run.callsOf(issuesService.sendComment)).toEqual([]);
+  await act(async () => press(named(container, "Send")));
   expect(run.callsOf(issuesService.sendComment)).toEqual([
     { key: "WEB-214", markdown: "One\ntwo", breaks: true },
   ]);
@@ -919,6 +923,7 @@ test("a comment's new lines are asked for as line breaks in the hand alone", asy
   );
   const field = container.querySelector<HTMLTextAreaElement>("textarea.jira-composer-field");
   await write(field as HTMLTextAreaElement, "One\ntwo");
+  expect(named(container, "Send")).toBeUndefined();
   await strike(field, "Enter");
   expect(run.callsOf(issuesService.sendComment)).toEqual([
     { key: "WEB-214", markdown: "One\ntwo" },

@@ -3,6 +3,7 @@
 // a new line, Markdown in and Jira's format out.
 import { useCall, useRead } from "@matter/sdk/window";
 import {
+  Button,
   ProblemNotice,
   relativeTime,
   TextAreaField,
@@ -63,7 +64,7 @@ export function Comments({
   const [earlier, setEarlier] = useState<readonly Shown[]>([]);
   const at = draftAt(account, issueKey, "comment");
   const draft = useDraft(at);
-  // On a phone its new lines are line breaks, the bar's field or not.
+  // On a phone, the bar's field or not, Enter is a new line and that a line break.
   const breaks = useInHand();
   const setDraft = (words: string) => keepDraft(at, words || undefined);
   const { again } = latest;
@@ -147,7 +148,7 @@ export function Comments({
       )}
       {foot !== null &&
         createPortal(
-          <div className="jira-composer">
+          <div className={`jira-composer${breaks && !hand ? " jira-description-edit" : ""}`}>
             {!hand && (
               <TextAreaField
                 {...field}
@@ -155,12 +156,20 @@ export function Comments({
                 placeholder="Write a comment"
                 noResize
                 onKeyDown={(event) => {
+                  if (breaks) return;
                   if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
                     return;
                   event.preventDefault();
                   void sendIt();
                 }}
               />
+            )}
+            {breaks && !hand && draft.trim() !== "" && (
+              <div className="jira-description-actions">
+                <Button size="sm" variant="primary" busy={send.busy} onClick={() => void sendIt()}>
+                  Send
+                </Button>
+              </div>
             )}
             <ProblemNotice problem={send.problem} />
           </div>,
