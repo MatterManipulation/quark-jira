@@ -10,8 +10,7 @@ import {
   useNavigate,
   useWindowName,
 } from "@matter/sdk/window";
-import { ListState, SidebarLayout, useInHand, useWindowInSight } from "@matter/ui";
-import { useEffect } from "react";
+import { ListState, SidebarLayout } from "@matter/ui";
 import { nextMove } from "../src/inbox.ts";
 import { issueUrl } from "../src/model.ts";
 import { commands, issuesService } from "../src/service.ts";
@@ -109,14 +108,6 @@ function Inbox({ params, client }: PlaceProps<typeof views, "inbox">) {
   const navigate = useNavigate<typeof views>();
   const { run: looked } = useCall(issuesService.look);
   const { key, watching } = shownAt(params);
-  // Leaving an issue counts as having looked at it. In the hand Back leaves
-  // it for the list, where it stays the window's place.
-  const inSight = useWindowInSight();
-  const away = useInHand() && !inSight;
-  useEffect(() => {
-    if (key === undefined || away) return;
-    return () => void looked({ key });
-  }, [key, away, looked]);
   if (key === undefined)
     return (
       <ListState className="jira-nothing-open">Open an issue to read and answer it.</ListState>
@@ -128,6 +119,7 @@ function Inbox({ params, client }: PlaceProps<typeof views, "inbox">) {
       open={(to) => navigate("inbox", placeOf(to, watching))}
       client={client}
       head
+      looked={looked}
     />
   );
 }

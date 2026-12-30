@@ -18,6 +18,7 @@ import {
   useActionMenu,
   useCommandKeys,
   useInHand,
+  useWindowInSight,
   WindowActions,
   WindowDock,
 } from "@matter/ui";
@@ -194,65 +195,86 @@ const describedBy = (page: Page) => {
   return { doc, held: doc === null ? [] : beyondMarkdown(doc) };
 };
 
+/** The description being written: its words are its own, so a letter typed
+ * draws nothing else of the page. */
+function DescriptionEditor({
+  issueKey,
+  markdown,
+  close,
+}: {
+  issueKey: string;
+  /** What it starts from. */
+  markdown: string;
+  close: () => void;
+}) {
+  const [draft, setDraft] = useState(markdown);
+  const save = useCall(issuesService.setDescription);
+  const keep = async () => {
+    if ((await save.run({ key: issueKey, markdown: draft })).ok) close();
+  };
+  return (
+    <div className="jira-description-edit">
+      <TextAreaField
+        aria-label="Description"
+        className="jira-description-field"
+        // The person asked to write it.
+        autoFocus
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            void keep();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            close();
+          }
+        }}
+      />
+      <div className="jira-description-actions">
+        <Button size="sm" variant="ghost" onClick={close}>
+          Cancel
+        </Button>
+        <Button size="sm" variant="primary" busy={save.busy} onClick={() => void keep()}>
+          Save
+        </Button>
+      </div>
+      <ProblemNotice problem={save.problem} />
+    </div>
+  );
+}
+
 function Description({
   page,
   drawing,
   client,
   hand,
-  draft,
-  setDraft,
+  editing,
+  setEditing,
 }: {
   page: Page;
   drawing: Drawing;
   client: QuarkClient;
   /** Edited from the page's "…" there, with no button beside it. */
   hand: boolean;
-  /** What is being written in its place; null while it is read. */
-  draft: string | null;
-  setDraft: (draft: string | null) => void;
+  /** It is being written in its place. */
+  editing: boolean;
+  setEditing: (editing: boolean) => void;
 }) {
   const { doc, held } = describedBy(page);
-  const save = useCall(issuesService.setDescription);
   const editable = held.length === 0;
-  const keep = async () => {
-    if (draft === null) return;
-    if ((await save.run({ key: page.issue.key, markdown: draft })).ok) setDraft(null);
-  };
-  if (draft !== null)
+  if (editing)
     return (
-      <div className="jira-description-edit">
-        <TextAreaField
-          aria-label="Description"
-          className="jira-description-field"
-          // The person asked to write it.
-          autoFocus
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              void keep();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              setDraft(null);
-            }
-          }}
-        />
-        <div className="jira-description-actions">
-          <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
-            Cancel
-          </Button>
-          <Button size="sm" variant="primary" busy={save.busy} onClick={() => void keep()}>
-            Save
-          </Button>
-        </div>
-        <ProblemNotice problem={save.problem} />
-      </div>
+      <DescriptionEditor
+        issueKey={page.issue.key}
+        markdown={doc === null ? "" : toMarkdown(doc)}
+        close={() => setEditing(false)}
+      />
     );
   if (doc === null && hand) return null;
   if (doc === null)
     return (
-      <button type="button" className="jira-description-add" onClick={() => setDraft("")}>
+      <button type="button" className="jira-description-add" onClick={() => setEditing(true)}>
         Add a description
       </button>
     );
@@ -273,9 +295,7 @@ function Description({
             className="jira-description-edit-press"
             icon={<Icon name="pencil" />}
             aria-label={editable ? "Edit description" : "Edit in Jira"}
-            onClick={() =>
-              editable ? setDraft(toMarkdown(doc)) : void client.openExternal(page.url)
-            }
+            onClick={() => (editable ? setEditing(true) : void client.openExternal(page.url))}
           />
         </Tooltip>
       )}
@@ -366,7 +386,8 @@ function IssueActs({
   issue: Issue;
   me: string;
   site: string;
-  edit: (markdown: string) => void;
+  /** Starts writing the description; none while it is being written. */
+  edit: (() => void) | undefined;
   open: (key: string) => void;
   openSite: (url: string) => void;
 }) {
@@ -377,14 +398,14 @@ function IssueActs({
   return (
     <WindowActions
       more={[
-        ...(held.length > 0
+        ...(held.length > 0 || edit === undefined
           ? []
           : [
               [
                 {
                   label: doc === null ? "Add a description" : "Edit description",
                   icon: "pencil" as const,
-                  onSelect: () => edit(doc === null ? "" : toMarkdown(doc)),
+                  onSelect: edit,
                 },
               ],
             ]),
@@ -399,12 +420,16 @@ export function IssuePage({
   open,
   client,
   head,
+  looked,
 }: {
   issueKey: string;
   open: (key: string) => void;
   client: QuarkClient;
   /** Its own head (the window's); a pane has Matter's over it. */
   head: boolean;
+  /** Hears that the person left the issue having had it before them. Its
+   * holder's own call, which outlasts this page. */
+  looked?: (issue: { key: string }) => unknown;
 }) {
   const live = useLive(issuesService.issues, (issues) =>
     issues.find((each) => each.key === issueKey),
@@ -413,12 +438,16 @@ export function IssuePage({
   const read = useRead(issuesService.read, { key: issueKey });
   const openKeys = useCommandKeys(commands.openInJira);
   const [foot, setFoot] = useState<HTMLElement | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   // The window's page in the hand: its head and its bar are Matter's.
   const hand = useInHand() && head;
+  const inSight = useWindowInSight();
+  // Back in the hand leaves the issue for the list, drawn on behind it.
+  const away = hand && !inSight;
   const { again } = read;
-  // Read again when the list sees the issue changed.
-  const updated = live?.updated;
+  // Read again when the list sees the issue changed; away, once it is back in sight.
+  const [updated, setUpdated] = useState(live?.updated);
+  if (!away && updated !== live?.updated) setUpdated(live?.updated);
   useEffect(() => {
     if (updated !== undefined) again();
   }, [updated, again]);
@@ -428,6 +457,12 @@ export function IssuePage({
       : read.kind === "loading" || read.kind === "failed"
         ? read.last
         : undefined;
+  // Leaving an issue that was read counts as having looked at it.
+  const beforeThem = last !== undefined && !away;
+  useEffect(() => {
+    if (!beforeThem || looked === undefined) return;
+    return () => void looked({ key: issueKey });
+  }, [beforeThem, looked, issueKey]);
   const site = connection.connected?.site ?? "";
   const me = connection.connected?.me.accountId ?? "";
   if (last === undefined) {
@@ -461,7 +496,14 @@ export function IssuePage({
       />
       <Related title="Linked issues" rows={last.links} open={open} />
       <MoreFields fields={last.more} />
-      <Comments issueKey={issue.key} drawing={drawing} updated={updated} foot={foot} hand={hand} />
+      <Comments
+        site={site}
+        issueKey={issue.key}
+        drawing={drawing}
+        updated={updated}
+        foot={foot}
+        hand={hand}
+      />
     </>
   );
   const description = (
@@ -470,8 +512,8 @@ export function IssuePage({
       drawing={drawing}
       client={client}
       hand={hand}
-      draft={draft}
-      setDraft={setDraft}
+      editing={editing}
+      setEditing={setEditing}
     />
   );
   const stale = read.kind === "failed" && <ProblemNotice problem={read.problem} />;
@@ -483,7 +525,7 @@ export function IssuePage({
           issue={issue}
           me={me}
           site={site}
-          edit={setDraft}
+          edit={editing ? undefined : () => setEditing(true)}
           open={open}
           openSite={drawing.openLink}
         />

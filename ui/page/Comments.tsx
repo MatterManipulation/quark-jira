@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { adfOf } from "../../src/adf/adf.ts";
 import { type CommentsPage, issuesService } from "../../src/service.ts";
 import { Adf, type Drawing } from "./Adf.tsx";
+import { useCommentDraft } from "./drafts.ts";
 
 type Shown = (typeof CommentsPage.Type)["comments"][number];
 
@@ -27,12 +28,14 @@ function Comment({ comment, drawing, now }: { comment: Shown; drawing: Drawing; 
 }
 
 export function Comments({
+  site,
   issueKey,
   drawing,
   updated,
   foot,
   hand,
 }: {
+  site: string;
   issueKey: string;
   drawing: Drawing;
   /** The page's foot, where the box to answer sits under what scrolls. */
@@ -47,16 +50,13 @@ export function Comments({
   const more = useCall(issuesService.comments);
   const send = useCall(issuesService.sendComment);
   const [earlier, setEarlier] = useState<readonly Shown[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useCommentDraft(site, issueKey);
   const { again } = latest;
   useEffect(() => {
     if (updated !== undefined) again();
   }, [updated, again]);
   // Another issue's comments start again from its latest.
-  useEffect(() => {
-    setEarlier([]);
-    setDraft("");
-  }, [issueKey]);
+  useEffect(() => setEarlier([]), [issueKey]);
   const page =
     latest.kind === "ready" ? latest.value : latest.kind === "idle" ? undefined : latest.last;
   const shown = [...earlier, ...(page?.comments ?? [])];

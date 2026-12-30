@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { testClient, testFailure, testWindowPort } from "@matter/testing";
+import { testClient, testFailure, testFrame, testWindowPort } from "@matter/testing";
 import type { WindowActions, WindowDock } from "@matter/ui";
 import { act, type ComponentProps, type ReactNode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,6 +11,7 @@ import type { Issue } from "../src/model.ts";
 import { type ChangeLine, issuesService } from "../src/service.ts";
 import { FoundCard } from "../ui/held/FoundCard.tsx";
 import { IssueHeld } from "../ui/held/IssueHeld.tsx";
+import ui from "../ui/index.tsx";
 import { List } from "../ui/list/List.tsx";
 import { Adf } from "../ui/page/Adf.tsx";
 import { IssuePage } from "../ui/page/IssuePage.tsx";
@@ -19,13 +20,13 @@ import EVERY_NODE from "./fixtures/every-node.json" with { type: "json" };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const page = vi.hoisted(() => ({ hand: false }));
+/** Drawn on a phone's page while `hand`, until the test ends. */
+const page = { hand: false };
 // In the hand, a page's bar and what its "…" holds, as Matter's frame draws them.
 vi.mock("@matter/ui", async (importActual) => {
   const actual = await importActual<typeof import("@matter/ui")>();
   return {
     ...actual,
-    useInHand: () => page.hand,
     WindowDock: ({ label, children, lead }: ComponentProps<typeof WindowDock>) => (
       <section aria-label={`Bar ${label}`}>
         {children}
@@ -114,11 +115,11 @@ const draw = async (
   // The project's types, as the site answers them; every act is done.
   const run = testWindowPort();
   run.on(issuesService.types, () => ["Bug", "Task"]);
-  run.on(issuesService.read, () => {
+  run.on(issuesService.read, ({ key }) => {
     if (reading.fails) throw testFailure({ code: "JIRA_AWAY", message: "Jira didn't answer." });
     return {
-      issue: issuesNow().find((each) => each.key === "WEB-214") as Issue,
-      url: "https://acme.atlassian.net/browse/WEB-214",
+      issue: issuesNow().find((each) => each.key === key) as Issue,
+      url: `https://acme.atlassian.net/browse/${key}`,
       description: null,
       children: [],
       more: [],
@@ -138,12 +139,16 @@ const draw = async (
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(run.window(<Suspense>{element}</Suspense>).element));
+  const frame = testFrame({ hand: page.hand });
+  const shown = run.window(<Suspense>{element}</Suspense>, {
+    at: { view: "inbox", params: {} },
+  }).element;
+  await act(async () => root.render(page.hand ? frame.wrap(shown) : shown));
   mounted.push(() => {
     root.unmount();
     container.remove();
   });
-  return { run, container };
+  return { run, container, back: () => act(async () => void frame.back()) };
 };
 
 const headings = (container: HTMLElement) =>
@@ -423,6 +428,38 @@ test("a description draws every node kind Jira documents, its attached picture r
   expect(opened).toEqual(["https://example.com"]);
 });
 
+const commentField = (container: HTMLElement) => {
+  const field = container.querySelector<HTMLTextAreaElement>(
+    'section[aria-label="Bar Comment"] textarea',
+  );
+  if (field === null) throw new Error("A field for a comment");
+  return field;
+};
+const write = (field: HTMLTextAreaElement, words: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      words,
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+/** The whole window in the hand, at its list; `pick` opens an issue from it. */
+const drawWindow = async (reading?: { fails: boolean }) => {
+  page.hand = true;
+  if (!ui.View) throw new Error("Jira draws no window");
+  const drawn = await draw(<ui.View client={testClient()} />, null, reading);
+  const pick = (key: string) =>
+    act(async () =>
+      press(
+        [...drawn.container.querySelectorAll("button.jira-line-row")].find((row) =>
+          row.textContent?.includes(key),
+        ),
+      ),
+    );
+  return { ...drawn, pick };
+};
+
 const named = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll("button")].find((each) => each.textContent === name);
 
@@ -471,17 +508,10 @@ test("in the hand an issue is moved by its state's button and answered from the 
       ),
     ),
   );
-  const field = container.querySelector<HTMLTextAreaElement>("section[aria-label^=Bar] textarea");
-  if (field === null) throw new Error("A field for a comment");
+  const field = commentField(container);
   expect(field.placeholder).toBe("Add a comment");
   expect(named(container, "Send")).toBeUndefined();
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-      field,
-      "Fixed in the branch.",
-    );
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await write(field, "Fixed in the branch.");
   await act(async () => press(named(container, "Send")));
   expect(acted(run.calls)).toEqual([
     { service: "issues", member: "move", input: { keys: ["WEB-214"], to: "Done" } },
@@ -512,4 +542,70 @@ test("in the hand an issue that couldn't be read says why, and its bar tries aga
   expect(container.querySelector("h1")?.textContent).toBe(
     "Payment page shows the wrong total after a coupon",
   );
+});
+
+test("a comment typed on one issue is there again after another was opened, until it is sent", async () => {
+  const { container, back, pick } = await drawWindow();
+  await pick("WEB-214");
+  await write(commentField(container), "Is it the rounding?");
+  await back();
+  await pick("WEB-221");
+  expect(commentField(container).value).toBe("");
+  await back();
+  await pick("WEB-214");
+  expect(commentField(container).value).toBe("Is it the rounding?");
+  await act(async () => press(named(container, "Send")));
+  await back();
+  await pick("WEB-221");
+  await back();
+  await pick("WEB-214");
+  expect(commentField(container).value).toBe("");
+});
+
+test("while a description is being written, nothing offers to start it again", async () => {
+  const { container, pick } = await drawWindow();
+  await pick("WEB-214");
+  await act(async () => press(named(container, "Add a description")));
+  const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]');
+  if (field === null) throw new Error("A field for the description");
+  await write(field, "Coupons round twice.");
+  expect(named(container, "Add a description")).toBeUndefined();
+  expect(field.value).toBe("Coupons round twice.");
+  await act(async () => press(named(container, "Cancel")));
+  expect(named(container, "Add a description")).toBeTruthy();
+});
+
+test("only an issue that was read counts as looked at once it is left", async () => {
+  const reading = { fails: true };
+  const { run, container, back, pick } = await drawWindow(reading);
+  await pick("WEB-214");
+  expect(container.textContent).toContain("Jira didn't answer.");
+  await back();
+  expect(run.callsOf(issuesService.look)).toEqual([]);
+  await pick("WEB-214");
+  reading.fails = false;
+  await act(async () => press(named(container, "Try again")));
+  expect(run.callsOf(issuesService.look)).toEqual([]);
+  await back();
+  expect(run.callsOf(issuesService.look)).toEqual([{ key: "WEB-214" }]);
+});
+
+test("an issue behind the list is read again only once it is back in sight", async () => {
+  const { run, back, pick } = await drawWindow();
+  const reads = () =>
+    run.callsOf(issuesService.read).length + run.callsOf(issuesService.comments).length;
+  await pick("WEB-214");
+  await back();
+  const before = reads();
+  await act(async () =>
+    run.set(
+      issuesService.issues,
+      issuesNow().map((each) =>
+        each.key === "WEB-214" ? { ...each, updated: each.updated + HOUR } : each,
+      ),
+    ),
+  );
+  expect(reads()).toBe(before);
+  await pick("WEB-214");
+  expect(reads()).toBe(before + 2);
 });
