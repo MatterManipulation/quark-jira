@@ -12,8 +12,11 @@ import {
   type IconName,
   type MenuEntry,
   type MenuGroups,
+  relativeTime,
   Tooltip,
   useActionMenu,
+  useInHand,
+  useNow,
 } from "@matter/ui";
 import { askingWords, nextMove, snoozeChoices } from "../../src/inbox.ts";
 import type { Activity, Issue, Move } from "../../src/model.ts";
@@ -167,7 +170,7 @@ export const issueMenu = ({
   snoozed: boolean;
   current: boolean;
   acts: Acts;
-}): MenuGroups => {
+}): readonly (readonly MenuEntry<Signed>[])[] => {
   const keys = [issue.key];
   const ours = <C,>(command: C) => (current ? command : undefined);
   const mine = issue.assignee?.accountId === me;
@@ -386,11 +389,36 @@ export function Row({
 }) {
   const menu = useActionMenu();
   const parts = quickOf(issue, group, me);
-  const context = contextOf(
-    issue,
-    asking,
-    issue.assignee?.accountId === me ? null : (issue.assignee?.name ?? "Unassigned"),
-  );
+  const whose = issue.assignee?.accountId === me ? null : (issue.assignee?.name ?? "Unassigned");
+  const context = contextOf(issue, asking, whose);
+  const now = useNow();
+  if (useInHand())
+    return (
+      <li data-menu={menu.open || undefined} {...menu.target}>
+        <button
+          type="button"
+          className="jira-line-row"
+          aria-current={current ? "page" : undefined}
+          onClick={() => acts.open(issue.key)}
+        >
+          <span className="jira-line-title">{issue.title}</span>
+          <time className="jira-line-time" dateTime={new Date(issue.updated).toISOString()}>
+            {relativeTime(issue.updated, now)}
+          </time>
+          <span className="jira-line-about" data-asking={asking !== null || undefined}>
+            {[issue.key, asking === null ? whose : askingWords(asking)].filter(Boolean).join(" · ")}
+          </span>
+          <StatusMark status={issue.status} />
+        </button>
+        <ActionMenu
+          menu={menu}
+          label={`More for ${issue.key}`}
+          name={issue.title}
+          detail={issue.key}
+          groups={issueMenu({ issue, me, site, snoozed: group === "snoozed", current, acts })}
+        />
+      </li>
+    );
   return (
     <li className="jira-row-item" data-menu={menu.open || undefined} {...menu.target}>
       <button

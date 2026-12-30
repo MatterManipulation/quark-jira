@@ -1,7 +1,7 @@
 // Jira's window: your issues at the left, the one you opened at the right.
 // Not connected, it asks for the site. An issue you opened counts as looked
 // at once you leave it, so it leaves Needs you then, not while you read it.
-import type { PlaceProps } from "@matter/sdk/window";
+import type { LayoutProps, PlaceProps } from "@matter/sdk/window";
 import {
   defineUi,
   useCall,
@@ -10,7 +10,7 @@ import {
   useNavigate,
   useWindowName,
 } from "@matter/sdk/window";
-import { ListState, SidebarLayout } from "@matter/ui";
+import { ListState, SidebarLayout, useInHand, useWindowInSight } from "@matter/ui";
 import { useEffect } from "react";
 import { nextMove } from "../src/inbox.ts";
 import { issueUrl } from "../src/model.ts";
@@ -60,58 +60,80 @@ function IssueCommands({
   return null;
 }
 
-function Inbox({ params, client }: PlaceProps<typeof views, "inbox">) {
+/** The list beside the issue, which stays while the issue changes; not
+ * connected, what asks for the site in their place. */
+function InboxLayout({ place, client, children }: LayoutProps<typeof views>) {
   const navigate = useNavigate<typeof views>();
   const connection = useLive(issuesService.connection);
-  const look = useCall(issuesService.look);
   // Held here, the root, which outlasts the page each one changes.
   const connect = useCall(issuesService.connect);
   const disconnect = useCall(issuesService.disconnect);
-  const { run: looked } = look;
-  const key = params.key?.toUpperCase();
+  const { key, watching } = shownAt(place.params);
   useWindowName(key);
-  // Leaving an issue counts as having looked at it.
-  useEffect(() => {
-    if (key === undefined) return;
-    return () => void looked({ key });
-  }, [key, looked]);
   const site = connection.connected?.site;
   if (site === undefined) return <Connect connect={connect} />;
-  const watching = params.list === "watching";
-  const open = (to: string) =>
-    navigate("inbox", { key: to, ...(watching ? { list: "watching" as const } : {}) });
+  const openSite = (url: string) => void client.openExternal(url);
   return (
     <>
-      <IssueCommands issueKey={key} site={site} openSite={(url) => void client.openExternal(url)} />
+      <IssueCommands issueKey={key} site={site} openSite={openSite} />
       <SidebarLayout
         width={340}
         sidebar={
           <List
             current={key}
             watching={watching}
-            open={open}
-            openSite={(url) => void client.openExternal(url)}
+            open={(to) => navigate("inbox", placeOf(to, watching))}
+            openSite={openSite}
             disconnect={() => void disconnect.run()}
-            showWatching={(on) =>
-              navigate("inbox", {
-                ...(key === undefined ? {} : { key }),
-                ...(on ? { list: "watching" as const } : {}),
-              })
-            }
+            showWatching={(on) => navigate("inbox", placeOf(key, on))}
           />
         }
       >
-        {key === undefined ? (
-          <ListState className="jira-nothing-open">Open an issue to read and answer it.</ListState>
-        ) : (
-          <IssuePage key={key} issueKey={key} open={open} client={client} head />
-        )}
+        {children}
       </SidebarLayout>
     </>
+  );
+}
+
+type Params = PlaceProps<typeof views, "inbox">["params"];
+const shownAt = (params: Params) => ({
+  key: params.key?.toUpperCase(),
+  watching: params.list === "watching",
+});
+const placeOf = (key: string | undefined, watching: boolean): Params => ({
+  ...(key === undefined ? {} : { key }),
+  ...(watching ? { list: "watching" as const } : {}),
+});
+
+function Inbox({ params, client }: PlaceProps<typeof views, "inbox">) {
+  const navigate = useNavigate<typeof views>();
+  const { run: looked } = useCall(issuesService.look);
+  const { key, watching } = shownAt(params);
+  // Leaving an issue counts as having looked at it. In the hand Back leaves
+  // it for the list, where it stays the window's place.
+  const inSight = useWindowInSight();
+  const away = useInHand() && !inSight;
+  useEffect(() => {
+    if (key === undefined || away) return;
+    return () => void looked({ key });
+  }, [key, away, looked]);
+  if (key === undefined)
+    return (
+      <ListState className="jira-nothing-open">Open an issue to read and answer it.</ListState>
+    );
+  return (
+    <IssuePage
+      key={key}
+      issueKey={key}
+      open={(to) => navigate("inbox", placeOf(to, watching))}
+      client={client}
+      head
+    />
   );
 }
 
 export default defineUi({
   views,
   components: { inbox: Inbox, issue: IssueHeld, found: FoundCard },
+  layout: InboxLayout,
 });

@@ -2,8 +2,8 @@
 // away, and a box at the foot to write one: Enter sends, Shift+Enter starts
 // a new line, Markdown in and Jira's format out.
 import { useCall, useRead } from "@matter/sdk/window";
-import { ProblemNotice, relativeTime, TextAreaField, useNow } from "@matter/ui";
-import { useEffect, useState } from "react";
+import { ProblemNotice, relativeTime, TextAreaField, useNow, WindowDock } from "@matter/ui";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { adfOf } from "../../src/adf/adf.ts";
 import { type CommentsPage, issuesService } from "../../src/service.ts";
@@ -31,11 +31,14 @@ export function Comments({
   drawing,
   updated,
   foot,
+  hand,
 }: {
   issueKey: string;
   drawing: Drawing;
   /** The page's foot, where the box to answer sits under what scrolls. */
   foot: HTMLElement | null;
+  /** The box is the bar's field. */
+  hand: boolean;
   /** When the list saw the issue change: the comments are read again. */
   updated: number | undefined;
 }) {
@@ -64,7 +67,26 @@ export function Comments({
     const ran = await send.run({ key: issueKey, markdown });
     if (!ran.ok) return;
     setDraft("");
+    sent.current = true;
     again();
+  };
+  // In the hand the page is one long scroll: what was just sent is shown.
+  const end = useRef<HTMLOListElement>(null);
+  const sent = useRef(false);
+  const newest = shown.at(-1)?.id;
+  useEffect(() => {
+    if (!hand || !sent.current || newest === undefined) return;
+    sent.current = false;
+    end.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
+  }, [hand, newest]);
+  const field = {
+    "aria-label": `Comment on ${issueKey}`,
+    rows: 1,
+    maxLength: 32_000,
+    value: draft,
+    readOnly: send.busy,
+    "aria-busy": send.busy || undefined,
+    onChange: (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value),
   };
   return (
     <section className="jira-comments" aria-label="Comments">
@@ -85,32 +107,44 @@ export function Comments({
       )}
       {latest.kind === "failed" && <ProblemNotice problem={latest.problem} />}
       <ProblemNotice problem={more.problem} />
-      <ol className="jira-comment-list">
+      <ol ref={end} className="jira-comment-list">
         {shown.map((comment) => (
           <Comment key={comment.id} comment={comment} drawing={drawing} now={now} />
         ))}
       </ol>
+      {hand && (
+        <WindowDock
+          label="Comment"
+          {...(draft.trim() !== "" && {
+            lead: {
+              label: "Send",
+              icon: "arrowUp",
+              busy: send.busy,
+              onSelect: () => void sendIt(),
+            },
+          })}
+        >
+          {/* Its Enter is a new line there, as a phone's keyboard says. */}
+          <textarea {...field} className="jira-comment-field" placeholder="Add a comment" />
+        </WindowDock>
+      )}
       {foot !== null &&
         createPortal(
           <div className="jira-composer">
-            <TextAreaField
-              className="jira-composer-field"
-              aria-label={`Comment on ${issueKey}`}
-              placeholder="Write a comment"
-              noResize
-              rows={1}
-              maxLength={32_000}
-              value={draft}
-              readOnly={send.busy}
-              aria-busy={send.busy || undefined}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
-                event.preventDefault();
-                void sendIt();
-              }}
-            />
+            {!hand && (
+              <TextAreaField
+                {...field}
+                className="jira-composer-field"
+                placeholder="Write a comment"
+                noResize
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
+                    return;
+                  event.preventDefault();
+                  void sendIt();
+                }}
+              />
+            )}
             <ProblemNotice problem={send.problem} />
           </div>,
           foot,

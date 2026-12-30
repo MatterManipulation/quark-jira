@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { testClient, testWindowPort } from "@matter/testing";
-import { act, type ReactNode, Suspense } from "react";
+import { testClient, testFailure, testWindowPort } from "@matter/testing";
+import type { WindowActions, WindowDock } from "@matter/ui";
+import { act, type ComponentProps, type ReactNode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { adfOf } from "../src/adf/adf.ts";
 import { requests } from "../src/jira/api.ts";
 import { issueOf, pageOf } from "../src/jira/wire.ts";
@@ -12,10 +13,44 @@ import { FoundCard } from "../ui/held/FoundCard.tsx";
 import { IssueHeld } from "../ui/held/IssueHeld.tsx";
 import { List } from "../ui/list/List.tsx";
 import { Adf } from "../ui/page/Adf.tsx";
+import { IssuePage } from "../ui/page/IssuePage.tsx";
 import { CLOUD, EMAIL, FakeJira, FIELDS, ME, SITE, siteAt, TOKEN } from "./fake-jira.ts";
 import EVERY_NODE from "./fixtures/every-node.json" with { type: "json" };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const page = vi.hoisted(() => ({ hand: false }));
+// In the hand, a page's bar and what its "…" holds, as Matter's frame draws them.
+vi.mock("@matter/ui", async (importActual) => {
+  const actual = await importActual<typeof import("@matter/ui")>();
+  return {
+    ...actual,
+    useInHand: () => page.hand,
+    WindowDock: ({ label, children, lead }: ComponentProps<typeof WindowDock>) => (
+      <section aria-label={`Bar ${label}`}>
+        {children}
+        {lead && (
+          <button type="button" onClick={lead.onSelect}>
+            {lead.label}
+          </button>
+        )}
+      </section>
+    ),
+    WindowActions: ({ more = [] }: ComponentProps<typeof WindowActions>) => (
+      <section aria-label="More">
+        {more.flat().map((each) => (
+          <button
+            key={each.label}
+            type="button"
+            onClick={each.kind === "submenu" ? undefined : each.onSelect}
+          >
+            {each.label}
+          </button>
+        ))}
+      </section>
+    ),
+  };
+});
 
 const NOW = Date.now();
 const HOUR = 60 * 60 * 1000;
@@ -63,17 +98,35 @@ const asked = {
 const mounted: (() => void)[] = [];
 afterEach(async () => {
   for (const unmount of mounted.splice(0)) await act(async () => unmount());
+  page.hand = false;
 });
 
 /** What the window asked of the quark, its reads apart: the acts. */
 const acted = (calls: readonly { service: string; member: string; input: unknown }[]) =>
-  calls.filter((call) => call.member !== "types");
+  calls.filter((call) => !["types", "read", "comments"].includes(call.member));
 
 /** Draws `element` on a port holding the list's states. */
-const draw = async (element: ReactNode, change: ChangeLine = null) => {
+const draw = async (
+  element: ReactNode,
+  change: ChangeLine = null,
+  reading: { fails: boolean } = { fails: false },
+) => {
   // The project's types, as the site answers them; every act is done.
   const run = testWindowPort();
   run.on(issuesService.types, () => ["Bug", "Task"]);
+  run.on(issuesService.read, () => {
+    if (reading.fails) throw testFailure({ code: "JIRA_AWAY", message: "Jira didn't answer." });
+    return {
+      issue: issuesNow().find((each) => each.key === "WEB-214") as Issue,
+      url: "https://acme.atlassian.net/browse/WEB-214",
+      description: null,
+      children: [],
+      more: [],
+      images: [],
+      links: [],
+    };
+  });
+  run.on(issuesService.comments, () => ({ comments: [], earlier: 0 }));
   run.set(issuesService.connection, connection);
   run.set(issuesService.issues, issuesNow());
   run.set(issuesService.activity, asked);
@@ -368,4 +421,95 @@ test("a description draws every node kind Jira documents, its attached picture r
     press([...container.querySelectorAll("a")].find((each) => each.textContent === "link")),
   );
   expect(opened).toEqual(["https://example.com"]);
+});
+
+const named = (container: HTMLElement, name: string) =>
+  [...container.querySelectorAll("button")].find((each) => each.textContent === name);
+
+test("in the hand a row says the issue, why it needs you and its state, and a press opens it", async () => {
+  page.hand = true;
+  const opened: string[] = [];
+  const watched: boolean[] = [];
+  const { container } = await draw(
+    <List
+      current={undefined}
+      watching={false}
+      open={(key) => opened.push(key)}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={(on) => watched.push(on)}
+    />,
+  );
+  const [first] = container.querySelectorAll("button.jira-line-row");
+  expect([...(first?.children ?? [])].map((each) => each.textContent)).toEqual([
+    "Payment page shows the wrong total after a coupon",
+    expect.any(String),
+    "WEB-214 · Sam Carter commented",
+    "In Review",
+  ]);
+  await act(async () => press(first));
+  expect(opened).toEqual(["WEB-214"]);
+  // The filter and the site are the page's "…", the search and New issue its bar's.
+  await act(async () => press(named(container, "Watching")));
+  expect(watched).toEqual([true]);
+  expect(container.querySelector(".jira-sidebar-head, .jira-sidebar-foot, .jira-new")).toBeNull();
+  await act(async () => press(named(container, "New issue")));
+  expect(document.querySelector('[role="dialog"] input')?.getAttribute("aria-label")).toBe("Title");
+});
+
+test("in the hand an issue is moved by its state's button and answered from the bar", async () => {
+  page.hand = true;
+  const { run, container } = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+    { _tag: "refused", line: "Couldn't move WEB-214", message: "Resolution is required." },
+  );
+  await act(async () => press(container.querySelector('[aria-label="Status: In Review"]')));
+  await act(async () =>
+    press(
+      [...document.querySelectorAll('[role="menuitem"]')].find((each) =>
+        each.textContent?.startsWith("Done"),
+      ),
+    ),
+  );
+  const field = container.querySelector<HTMLTextAreaElement>("section[aria-label^=Bar] textarea");
+  if (field === null) throw new Error("A field for a comment");
+  expect(field.placeholder).toBe("Add a comment");
+  expect(named(container, "Send")).toBeUndefined();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      "Fixed in the branch.",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => press(named(container, "Send")));
+  expect(acted(run.calls)).toEqual([
+    { service: "issues", member: "move", input: { keys: ["WEB-214"], to: "Done" } },
+    {
+      service: "issues",
+      member: "sendComment",
+      input: { key: "WEB-214", markdown: "Fixed in the branch." },
+    },
+  ]);
+  // The list is another page: what Jira refused shows here too.
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't move WEB-214");
+  // What its row offers by a hold, and its description.
+  expect(named(container, "Add a description")).toBeTruthy();
+  expect(named(container, "Unassign")).toBeTruthy();
+});
+
+test("in the hand an issue that couldn't be read says why, and its bar tries again", async () => {
+  page.hand = true;
+  const reading = { fails: true };
+  const { container } = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+    null,
+    reading,
+  );
+  expect(container.textContent).toContain("Jira didn't answer.");
+  reading.fails = false;
+  await act(async () => press(named(container, "Try again")));
+  expect(container.querySelector("h1")?.textContent).toBe(
+    "Payment page shows the wrong total after a coupon",
+  );
 });

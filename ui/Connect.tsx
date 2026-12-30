@@ -1,8 +1,8 @@
 // Not connected: the site's address and the account's email, then Matter's
 // card asks for the token. What was typed last stays for the next try.
 import { useLive } from "@matter/sdk/window";
-import { Button, FieldRow, ProblemNotice, TextField } from "@matter/ui";
-import { useState } from "react";
+import { Button, FieldRow, ProblemNotice, TextField, useInHand, WindowDock } from "@matter/ui";
+import { useRef, useState } from "react";
 import { issuesService } from "../src/service.ts";
 import "./connect.css";
 
@@ -21,16 +21,19 @@ export function Connect({
   const [site, setSite] = useState(connection.last?.site ?? "");
   const [email, setEmail] = useState(connection.last?.email ?? "");
   const ready = site.trim() !== "" && /^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const hand = useInHand();
+  const form = useRef<HTMLFormElement>(null);
   return (
-    <div className="jira-connect">
+    <div className="jira-connect" data-place={hand ? "hand" : undefined}>
       <form
+        ref={form}
         className="jira-connect-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (ready) void connect.run({ site: site.trim(), email: email.trim() });
         }}
       >
-        <h1>Connect Jira</h1>
+        {!hand && <h1>Connect Jira</h1>}
         <p>Your issues from your Atlassian site. Matter asks for an API token next.</p>
         <FieldRow label="Site">
           <TextField
@@ -54,12 +57,24 @@ export function Connect({
           />
         </FieldRow>
         <ProblemNotice problem={connect.problem} />
-        <div className="jira-connect-actions">
+        {/* In the hand the bar's: unseen, it still takes the keyboard's Go. */}
+        <div className="jira-connect-actions" hidden={hand}>
           <Button type="submit" variant="primary" busy={connect.busy} disabled={!ready}>
             {connect.busy ? "Connecting…" : "Connect"}
           </Button>
         </div>
       </form>
+      {hand && (
+        <WindowDock
+          label="Connect Jira"
+          lead={{
+            label: connect.busy ? "Connecting…" : "Connect",
+            busy: connect.busy,
+            disabled: !ready,
+            onSelect: () => form.current?.requestSubmit(),
+          }}
+        />
+      )}
     </div>
   );
 }

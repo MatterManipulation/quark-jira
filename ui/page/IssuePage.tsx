@@ -17,6 +17,9 @@ import {
   Tooltip,
   useActionMenu,
   useCommandKeys,
+  useInHand,
+  WindowActions,
+  WindowDock,
 } from "@matter/ui";
 import { useEffect, useState } from "react";
 import { adfOf } from "../../src/adf/adf.ts";
@@ -24,6 +27,9 @@ import { beyondMarkdown, beyondMarkdownLine } from "../../src/adf/markdownable.t
 import { toMarkdown } from "../../src/adf/to-markdown.ts";
 import { type Issue, issueUrl } from "../../src/model.ts";
 import { commands, issuesService, type IssuePage as Page } from "../../src/service.ts";
+import { ChangeLine } from "../ChangeLine.tsx";
+import { useActs } from "../list/acts.ts";
+import { issueMenu } from "../list/Row.tsx";
 import { OpenOutside } from "../OpenOutside.tsx";
 import { StatusMark } from "../StatusMark.tsx";
 import { Adf, type Drawing } from "./Adf.tsx";
@@ -78,19 +84,16 @@ function Title({ issue }: { issue: Issue }) {
   );
 }
 
-/** The quiet line: what matters of the issue, each a press where it acts. */
-function Facts({ issue, me, open }: { issue: Issue; me: string; open: (key: string) => void }) {
+/** The issue's status, a press that offers its moves. */
+function MoveButton({ issue, className }: { issue: Issue; className: string }) {
   const move = useCall(issuesService.move);
-  const assign = useCall(issuesService.assign);
   const moves = useActionMenu({ disabled: issue.moves.length === 0 });
-  const people = useActionMenu();
-  const mine = issue.assignee?.accountId === me;
   return (
-    <div className="jira-facts">
+    <>
       <button
         {...moves.button}
         type="button"
-        className="jira-fact-press"
+        className={className}
         aria-label={`Status: ${issue.status.name}`}
       >
         <StatusMark status={issue.status} />
@@ -99,6 +102,8 @@ function Facts({ issue, me, open }: { issue: Issue; me: string; open: (key: stri
       <ActionMenu
         menu={moves}
         label={`Move ${issue.key}`}
+        name="Move to"
+        detail={issue.key}
         groups={[
           issue.moves.map((each) => ({
             label: each.to.name,
@@ -110,6 +115,40 @@ function Facts({ issue, me, open }: { issue: Issue; me: string; open: (key: stri
           })),
         ]}
       />
+      <ProblemNotice problem={move.problem} />
+    </>
+  );
+}
+
+/** What matters of the issue in the hand: the one button that moves it, and
+ * the rest in a line to read. Who has it changes in the page's "…". */
+function HandFacts({ issue }: { issue: Issue }) {
+  return (
+    <div className="jira-hand-facts">
+      <MoveButton issue={issue} className="jira-move" />
+      <p className="jira-hand-about">
+        {[
+          issue.type,
+          issue.assignee?.name ?? "Unassigned",
+          issue.priority,
+          issue.sprint?.name,
+          issue.team?.name,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+    </div>
+  );
+}
+
+/** The quiet line: what matters of the issue, each a press where it acts. */
+function Facts({ issue, me, open }: { issue: Issue; me: string; open: (key: string) => void }) {
+  const assign = useCall(issuesService.assign);
+  const people = useActionMenu();
+  const mine = issue.assignee?.accountId === me;
+  return (
+    <div className="jira-facts">
+      <MoveButton issue={issue} className="jira-fact-press" />
       <button {...people.button} type="button" className="jira-fact-press" aria-label="Assignee">
         {issue.assignee?.name ?? "Unassigned"}
       </button>
@@ -143,25 +182,37 @@ function Facts({ issue, me, open }: { issue: Issue; me: string; open: (key: stri
       )}
       {issue.sprint !== null && <span className="jira-fact">{issue.sprint.name}</span>}
       {issue.team !== null && <span className="jira-fact">{issue.team.name}</span>}
-      <ProblemNotice problem={move.problem ?? assign.problem} />
+      <ProblemNotice problem={assign.problem} />
     </div>
   );
 }
+
+/** The page's description: its document, and what of it Markdown can't carry,
+ * which is edited in Jira: the one rule edit_issue keeps too. */
+const describedBy = (page: Page) => {
+  const doc = adfOf(page.description);
+  return { doc, held: doc === null ? [] : beyondMarkdown(doc) };
+};
 
 function Description({
   page,
   drawing,
   client,
+  hand,
+  draft,
+  setDraft,
 }: {
   page: Page;
   drawing: Drawing;
   client: QuarkClient;
+  /** Edited from the page's "…" there, with no button beside it. */
+  hand: boolean;
+  /** What is being written in its place; null while it is read. */
+  draft: string | null;
+  setDraft: (draft: string | null) => void;
 }) {
-  const doc = adfOf(page.description);
+  const { doc, held } = describedBy(page);
   const save = useCall(issuesService.setDescription);
-  const [draft, setDraft] = useState<string | null>(null);
-  // The one rule edit_issue keeps too: what Markdown can't carry is edited in Jira.
-  const held = doc === null ? [] : beyondMarkdown(doc);
   const editable = held.length === 0;
   const keep = async () => {
     if (draft === null) return;
@@ -198,6 +249,7 @@ function Description({
         <ProblemNotice problem={save.problem} />
       </div>
     );
+  if (doc === null && hand) return null;
   if (doc === null)
     return (
       <button type="button" className="jira-description-add" onClick={() => setDraft("")}>
@@ -207,24 +259,26 @@ function Description({
   return (
     <div className="jira-description">
       <Adf doc={doc} drawing={drawing} />
-      <Tooltip
-        label={
-          editable
-            ? "Edit description"
-            : `Edit in Jira. ${beyondMarkdownLine(page.issue.key, held)}`
-        }
-      >
-        <Button
-          size="sm"
-          variant="ghost"
-          className="jira-description-edit-press"
-          icon={<Icon name="pencil" />}
-          aria-label={editable ? "Edit description" : "Edit in Jira"}
-          onClick={() =>
-            editable ? setDraft(toMarkdown(doc)) : void client.openExternal(page.url)
+      {!hand && (
+        <Tooltip
+          label={
+            editable
+              ? "Edit description"
+              : `Edit in Jira. ${beyondMarkdownLine(page.issue.key, held)}`
           }
-        />
-      </Tooltip>
+        >
+          <Button
+            size="sm"
+            variant="ghost"
+            className="jira-description-edit-press"
+            icon={<Icon name="pencil" />}
+            aria-label={editable ? "Edit description" : "Edit in Jira"}
+            onClick={() =>
+              editable ? setDraft(toMarkdown(doc)) : void client.openExternal(page.url)
+            }
+          />
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -258,7 +312,7 @@ function Related({
               <span className="jira-row-key">{row.key}</span>
               <span className="jira-related-title">{row.title}</span>
               {typeof row.status === "string" ? (
-                <span className="jira-status">{row.status}</span>
+                row.status !== "" && <span className="jira-status">{row.status}</span>
               ) : (
                 <StatusMark status={row.status} />
               )}
@@ -297,6 +351,49 @@ function MoreFields({ fields }: { fields: Page["more"] }) {
   );
 }
 
+/** The page's "…" in the hand: what the issue's row offers by a hold, and its
+ * description where it can be written here. */
+function IssueActs({
+  page,
+  issue,
+  me,
+  site,
+  edit,
+  open,
+  openSite,
+}: {
+  page: Page;
+  issue: Issue;
+  me: string;
+  site: string;
+  edit: (markdown: string) => void;
+  open: (key: string) => void;
+  openSite: (url: string) => void;
+}) {
+  const kept = useLive(issuesService.kept);
+  const acts = useActs(site, open, openSite);
+  const { doc, held } = describedBy(page);
+  const snoozed = (kept.snoozed[issue.key]?.until ?? 0) > Date.now();
+  return (
+    <WindowActions
+      more={[
+        ...(held.length > 0
+          ? []
+          : [
+              [
+                {
+                  label: doc === null ? "Add a description" : "Edit description",
+                  icon: "pencil" as const,
+                  onSelect: () => edit(doc === null ? "" : toMarkdown(doc)),
+                },
+              ],
+            ]),
+        ...issueMenu({ issue, me, site, snoozed, current: false, acts }),
+      ]}
+    />
+  );
+}
+
 export function IssuePage({
   issueKey,
   open,
@@ -316,6 +413,9 @@ export function IssuePage({
   const read = useRead(issuesService.read, { key: issueKey });
   const openKeys = useCommandKeys(commands.openInJira);
   const [foot, setFoot] = useState<HTMLElement | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  // The window's page in the hand: its head and its bar are Matter's.
+  const hand = useInHand() && head;
   const { again } = read;
   // Read again when the list sees the issue changed.
   const updated = live?.updated;
@@ -331,6 +431,13 @@ export function IssuePage({
   const site = connection.connected?.site ?? "";
   const me = connection.connected?.me.accountId ?? "";
   if (last === undefined) {
+    if (read.kind === "failed" && hand)
+      return (
+        <div className="jira-none">
+          <ProblemNotice problem={read.problem} />
+          <WindowDock label={issueKey} lead={{ label: "Try again", onSelect: again }} />
+        </div>
+      );
     if (read.kind === "failed") return <ListState tone="danger">{read.problem.message}</ListState>;
     return <ListState tone="loading">Opening {issueKey}…</ListState>;
   }
@@ -341,6 +448,64 @@ export function IssuePage({
     images: last.images,
     openLink: (href) => void client.openExternal(href),
   };
+  const related = (
+    <>
+      <Related
+        title={issue.type === "Epic" ? "Issues in this epic" : "Subtasks"}
+        rows={last.children.map((child) => ({
+          key: child.key,
+          title: child.title,
+          status: child.status,
+        }))}
+        open={open}
+      />
+      <Related title="Linked issues" rows={last.links} open={open} />
+      <MoreFields fields={last.more} />
+      <Comments issueKey={issue.key} drawing={drawing} updated={updated} foot={foot} hand={hand} />
+    </>
+  );
+  const description = (
+    <Description
+      page={last}
+      drawing={drawing}
+      client={client}
+      hand={hand}
+      draft={draft}
+      setDraft={setDraft}
+    />
+  );
+  const stale = read.kind === "failed" && <ProblemNotice problem={read.problem} />;
+  if (hand)
+    return (
+      <article className="jira-page" data-place="hand">
+        <IssueActs
+          page={last}
+          issue={issue}
+          me={me}
+          site={site}
+          edit={setDraft}
+          open={open}
+          openSite={drawing.openLink}
+        />
+        <div className="jira-page-body">
+          <Title issue={issue} />
+          <HandFacts issue={issue} />
+          {stale}
+          {description}
+          {issue.parent !== null && (
+            <Related
+              title="Parent"
+              rows={[{ key: issue.parent.key, title: issue.parent.title, status: "" }]}
+              open={open}
+            />
+          )}
+          {related}
+        </div>
+        <footer ref={setFoot} className="jira-page-foot">
+          <ChangeLine />
+        </footer>
+      </article>
+    );
   return (
     <article className="jira-page" data-place={head ? "window" : "pane"}>
       {head && (
@@ -367,21 +532,10 @@ export function IssuePage({
         </header>
       )}
       <Facts issue={issue} me={me} open={open} />
-      {read.kind === "failed" && <ProblemNotice problem={read.problem} />}
+      {stale}
       <div className="jira-page-body">
-        <Description page={last} drawing={drawing} client={client} />
-        <Related
-          title={issue.type === "Epic" ? "Issues in this epic" : "Subtasks"}
-          rows={last.children.map((child) => ({
-            key: child.key,
-            title: child.title,
-            status: child.status,
-          }))}
-          open={open}
-        />
-        <Related title="Linked issues" rows={last.links} open={open} />
-        <MoreFields fields={last.more} />
-        <Comments issueKey={issue.key} drawing={drawing} updated={updated} foot={foot} />
+        {description}
+        {related}
       </div>
       <footer ref={setFoot} className="jira-page-foot" />
     </article>

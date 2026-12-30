@@ -5,25 +5,21 @@
 import { useCall, useLive } from "@matter/sdk/window";
 import {
   ActionMenu,
+  Button,
   type CommandKeys,
   Icon,
+  ModalBackdrop,
+  ModalPanel,
   ProblemNotice,
   TextField,
   Tooltip,
   useActionMenu,
 } from "@matter/ui";
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useId, useState } from "react";
 import { issuesService } from "../../src/service.ts";
 
-export function NewIssue({
-  inputRef,
-  keys,
-  opened,
-}: {
-  inputRef: RefObject<HTMLInputElement | null>;
-  keys: CommandKeys | undefined;
-  opened: (key: string) => void;
-}) {
+/** The issue being written, its project and type, and making it. */
+function useNewIssue(opened: (key: string) => void) {
   const made = useLive(issuesService.made);
   /** Where Enter puts the issue before one was made here: the project of the
    * latest issue, as the backend chooses it. */
@@ -73,27 +69,15 @@ export function NewIssue({
     if (!stay) opened(ran.value.key);
   };
 
-  return (
-    <div className="jira-new">
-      <div className="jira-new-line">
-        <TextField
-          ref={inputRef}
-          size="sm"
-          className="jira-new-field"
-          aria-label="New issue"
-          placeholder="New issue"
-          aria-keyshortcuts={keys?.keys}
-          maxLength={255}
-          value={title}
-          aria-busy={create.busy || undefined}
-          readOnly={create.busy}
-          onChange={(event) => setTitle(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            void send(event.metaKey || event.ctrlKey);
-          }}
-        />
+  const problem = create.problem ?? projects.problem ?? types.problem;
+  return {
+    title,
+    setTitle,
+    send,
+    busy: create.busy,
+    problem,
+    place: (
+      <>
         <Tooltip label="Project and type">
           <button
             {...menu.button}
@@ -142,8 +126,100 @@ export function NewIssue({
             ],
           ]}
         />
+      </>
+    ),
+  };
+}
+
+export function NewIssue({
+  inputRef,
+  keys,
+  opened,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  keys: CommandKeys | undefined;
+  opened: (key: string) => void;
+}) {
+  const { title, setTitle, send, busy, problem, place } = useNewIssue(opened);
+  return (
+    <div className="jira-new">
+      <div className="jira-new-line">
+        <TextField
+          ref={inputRef}
+          size="sm"
+          className="jira-new-field"
+          aria-label="New issue"
+          placeholder="New issue"
+          aria-keyshortcuts={keys?.keys}
+          maxLength={255}
+          value={title}
+          aria-busy={busy || undefined}
+          readOnly={busy}
+          onChange={(event) => setTitle(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            void send(event.metaKey || event.ctrlKey);
+          }}
+        />
+        {place}
       </div>
-      <ProblemNotice problem={create.problem ?? projects.problem ?? types.problem} />
+      <ProblemNotice problem={problem} />
     </div>
+  );
+}
+
+/** The same in the hand, in a sheet from the bar: it opens the issue it makes. */
+export function NewIssueSheet({
+  close,
+  opened,
+}: {
+  close: () => void;
+  opened: (key: string) => void;
+}) {
+  const heading = useId();
+  const { title, setTitle, send, busy, problem, place } = useNewIssue((key) => {
+    close();
+    opened(key);
+  });
+  return (
+    <ModalBackdrop
+      onClose={close}
+      label="Close New issue"
+      dismissible={title.trim() === "" && !busy}
+    >
+      <ModalPanel
+        as="form"
+        width="narrow"
+        aria-labelledby={heading}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send(false);
+        }}
+      >
+        <h2 id={heading} className="jira-new-heading">
+          New issue
+        </h2>
+        <TextField
+          aria-label="Title"
+          placeholder="Title"
+          autoFocus
+          maxLength={255}
+          value={title}
+          readOnly={busy}
+          onChange={(event) => setTitle(event.target.value)}
+        />
+        <div>{place}</div>
+        <ProblemNotice problem={problem} />
+        <div className="jira-new-actions">
+          <Button variant="ghost" disabled={busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" busy={busy} disabled={title.trim() === ""}>
+            Create
+          </Button>
+        </div>
+      </ModalPanel>
+    </ModalBackdrop>
   );
 }
