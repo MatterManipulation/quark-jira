@@ -609,3 +609,37 @@ test("an issue behind the list is read again only once it is back in sight", asy
   await pick("WEB-214");
   expect(reads()).toBe(before + 2);
 });
+
+test("a description being written is there again after another issue was opened, until Save or Cancel", async () => {
+  const { run, container, back, pick } = await drawWindow();
+  const editor = () =>
+    container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]');
+  const write214 = async (words: string) => {
+    await act(async () => press(named(container, "Add a description")));
+    await write(editor() as HTMLTextAreaElement, words);
+  };
+  const awayAndBack = async () => {
+    await back();
+    await pick("WEB-221");
+    expect(editor()).toBeNull();
+    await back();
+    await pick("WEB-214");
+  };
+  await pick("WEB-214");
+  await write214("Coupons round twice.");
+  await awayAndBack();
+  expect(editor()?.value).toBe("Coupons round twice.");
+  // Coming back to it raises no keyboard.
+  expect(document.activeElement).not.toBe(editor());
+  await act(async () => press(named(container, "Cancel")));
+  await awayAndBack();
+  expect(editor()).toBeNull();
+  await write214("Once a line.");
+  await awayAndBack();
+  await act(async () => press(named(container, "Save")));
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Once a line." },
+  ]);
+  await awayAndBack();
+  expect(editor()).toBeNull();
+});

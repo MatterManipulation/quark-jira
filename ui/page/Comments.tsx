@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { adfOf } from "../../src/adf/adf.ts";
 import { type CommentsPage, issuesService } from "../../src/service.ts";
 import { Adf, type Drawing } from "./Adf.tsx";
-import { useCommentDraft } from "./drafts.ts";
+import { draftAt, keepDraft, useDraft } from "./drafts.ts";
 
 type Shown = (typeof CommentsPage.Type)["comments"][number];
 
@@ -50,7 +50,9 @@ export function Comments({
   const more = useCall(issuesService.comments);
   const send = useCall(issuesService.sendComment);
   const [earlier, setEarlier] = useState<readonly Shown[]>([]);
-  const [draft, setDraft] = useCommentDraft(site, issueKey);
+  const at = draftAt(site, issueKey, "comment");
+  const draft = useDraft(at);
+  const setDraft = (words: string) => keepDraft(at, words || undefined);
   const { again } = latest;
   useEffect(() => {
     if (updated !== undefined) again();
@@ -125,7 +127,7 @@ export function Comments({
           })}
         >
           {/* Its Enter is a new line there, as a phone's keyboard says. */}
-          <textarea {...field} className="jira-comment-field" placeholder="Add a comment" />
+          <textarea {...field} placeholder="Add a comment" />
         </WindowDock>
       )}
       {foot !== null &&

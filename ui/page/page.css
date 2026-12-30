@@ -631,26 +631,3 @@
 .jira-page[data-place="hand"] .jira-page-foot {
   padding: 0;
 }
-/* The bar's field, the bar being its box. */
-.jira-comment-field {
-  flex: 1;
-  min-width: 0;
-  /* Two whole lines are what the bar has room for; the rest scrolls. */
-  max-height: 2lh;
-  padding: 0 12px;
-  border: 0;
-  resize: none;
-  field-sizing: content;
-  background: none;
-  font: inherit;
-  line-height: 1.35;
-  color: var(--matter-text);
-}
-.jira-comment-field:focus,
-.jira-comment-field:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-.jira-comment-field::placeholder {
-  color: var(--matter-text-secondary);
-}

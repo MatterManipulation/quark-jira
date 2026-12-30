@@ -35,6 +35,7 @@ import { OpenOutside } from "../OpenOutside.tsx";
 import { StatusMark } from "../StatusMark.tsx";
 import { Adf, type Drawing } from "./Adf.tsx";
 import { Comments } from "./Comments.tsx";
+import { draftAt, keepDraft, useDraft, useHasDraft } from "./drafts.ts";
 import "./page.css";
 
 /** The title, as a heading a press makes a field: Enter keeps, Escape puts back. */
@@ -195,19 +196,21 @@ const describedBy = (page: Page) => {
   return { doc, held: doc === null ? [] : beyondMarkdown(doc) };
 };
 
-/** The description being written: its words are its own, so a letter typed
+/** The description being written: it alone reads the words, so a letter typed
  * draws nothing else of the page. */
 function DescriptionEditor({
   issueKey,
-  markdown,
-  close,
+  at,
+  began,
 }: {
   issueKey: string;
-  /** What it starts from. */
-  markdown: string;
-  close: () => void;
+  /** Where its draft is kept. */
+  at: string;
+  /** The person just asked to write it, and hasn't come back to it. */
+  began: boolean;
 }) {
-  const [draft, setDraft] = useState(markdown);
+  const draft = useDraft(at);
+  const close = () => keepDraft(at, undefined);
   const save = useCall(issuesService.setDescription);
   const keep = async () => {
     if ((await save.run({ key: issueKey, markdown: draft })).ok) close();
@@ -217,10 +220,9 @@ function DescriptionEditor({
       <TextAreaField
         aria-label="Description"
         className="jira-description-field"
-        // The person asked to write it.
-        autoFocus
+        autoFocus={began}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => keepDraft(at, event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
@@ -250,31 +252,25 @@ function Description({
   client,
   hand,
   editing,
-  setEditing,
+  write,
 }: {
   page: Page;
   drawing: Drawing;
   client: QuarkClient;
   /** Edited from the page's "…" there, with no button beside it. */
   hand: boolean;
-  /** It is being written in its place. */
-  editing: boolean;
-  setEditing: (editing: boolean) => void;
+  /** What is being written in its place, while it is. */
+  editing: { at: string; began: boolean } | undefined;
+  /** Starts writing it, from these words. */
+  write: (markdown: string) => void;
 }) {
   const { doc, held } = describedBy(page);
   const editable = held.length === 0;
-  if (editing)
-    return (
-      <DescriptionEditor
-        issueKey={page.issue.key}
-        markdown={doc === null ? "" : toMarkdown(doc)}
-        close={() => setEditing(false)}
-      />
-    );
+  if (editing) return <DescriptionEditor issueKey={page.issue.key} {...editing} />;
   if (doc === null && hand) return null;
   if (doc === null)
     return (
-      <button type="button" className="jira-description-add" onClick={() => setEditing(true)}>
+      <button type="button" className="jira-description-add" onClick={() => write("")}>
         Add a description
       </button>
     );
@@ -295,7 +291,7 @@ function Description({
             className="jira-description-edit-press"
             icon={<Icon name="pencil" />}
             aria-label={editable ? "Edit description" : "Edit in Jira"}
-            onClick={() => (editable ? setEditing(true) : void client.openExternal(page.url))}
+            onClick={() => (editable ? write(toMarkdown(doc)) : void client.openExternal(page.url))}
           />
         </Tooltip>
       )}
@@ -387,7 +383,7 @@ function IssueActs({
   me: string;
   site: string;
   /** Starts writing the description; none while it is being written. */
-  edit: (() => void) | undefined;
+  edit: ((markdown: string) => void) | undefined;
   open: (key: string) => void;
   openSite: (url: string) => void;
 }) {
@@ -405,7 +401,7 @@ function IssueActs({
                 {
                   label: doc === null ? "Add a description" : "Edit description",
                   icon: "pencil" as const,
-                  onSelect: edit,
+                  onSelect: () => edit(doc === null ? "" : toMarkdown(doc)),
                 },
               ],
             ]),
@@ -438,7 +434,14 @@ export function IssuePage({
   const read = useRead(issuesService.read, { key: issueKey });
   const openKeys = useCommandKeys(commands.openInJira);
   const [foot, setFoot] = useState<HTMLElement | null>(null);
-  const [editing, setEditing] = useState(false);
+  const site = connection.connected?.site ?? "";
+  const at = draftAt(site, issueKey, "description");
+  const editing = useHasDraft(at);
+  const [began, setBegan] = useState(false);
+  const write = (markdown: string) => {
+    setBegan(true);
+    keepDraft(at, markdown);
+  };
   // The window's page in the hand: its head and its bar are Matter's.
   const hand = useInHand() && head;
   const inSight = useWindowInSight();
@@ -463,7 +466,6 @@ export function IssuePage({
     if (!beforeThem || looked === undefined) return;
     return () => void looked({ key: issueKey });
   }, [beforeThem, looked, issueKey]);
-  const site = connection.connected?.site ?? "";
   const me = connection.connected?.me.accountId ?? "";
   if (last === undefined) {
     if (read.kind === "failed" && hand)
@@ -512,8 +514,8 @@ export function IssuePage({
       drawing={drawing}
       client={client}
       hand={hand}
-      editing={editing}
-      setEditing={setEditing}
+      editing={editing ? { at, began } : undefined}
+      write={write}
     />
   );
   const stale = read.kind === "failed" && <ProblemNotice problem={read.problem} />;
@@ -525,7 +527,7 @@ export function IssuePage({
           issue={issue}
           me={me}
           site={site}
-          edit={editing ? undefined : () => setEditing(true)}
+          edit={editing ? undefined : write}
           open={open}
           openSite={drawing.openLink}
         />
