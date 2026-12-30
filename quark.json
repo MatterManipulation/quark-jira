@@ -2,7 +2,7 @@
   "id": "jira",
   "title": "Jira",
   "version": "0.1.0",
-  "kit": "2026.12.30.01",
+  "kit": "2026.12.30.03",
   "description": "Your Jira issues as an inbox: what needs you first, what you work on next, and each issue to read, answer and move on.",
   "window": {
     "width": 1100,
