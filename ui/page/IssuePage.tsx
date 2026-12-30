@@ -38,9 +38,30 @@ import { Comments } from "./Comments.tsx";
 import { draftAt, draftOf, keepDraft, useDraft, useHasDraft } from "./drafts.ts";
 import "./page.css";
 
+/** What ends an edit in its place: Cancel lets it go, Save sends it to Jira. */
+const EditEnd = ({
+  busy,
+  cancel,
+  save,
+}: {
+  busy: boolean;
+  cancel: () => void;
+  save: () => void;
+}) => (
+  <div className="jira-description-actions">
+    <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>
+      Cancel
+    </Button>
+    <Button size="sm" variant="primary" busy={busy} onClick={save}>
+      Save
+    </Button>
+  </div>
+);
+
 /** The title, as a heading a press makes a field, open until Jira took what it
  * says: Enter keeps, Escape puts back. Leaving it keeps too, but in the hand,
- * where Back leaves it half typed, and its draft at `at` there. */
+ * where Back leaves it half typed, its draft at `at`, and Save and Cancel
+ * under it say it isn't sent. */
 function Title({
   issue,
   at,
@@ -106,6 +127,9 @@ function Title({
             }
           }}
         />
+      )}
+      {hand && draft !== null && (
+        <EditEnd busy={retitle.busy} cancel={() => setDraft(null)} save={() => void keep()} />
       )}
       <ProblemNotice problem={retitle.problem} />
     </>
@@ -281,14 +305,7 @@ function DescriptionEditor({
           }
         }}
       />
-      <div className="jira-description-actions">
-        <Button size="sm" variant="ghost" disabled={save.busy} onClick={close}>
-          Cancel
-        </Button>
-        <Button size="sm" variant="primary" busy={save.busy} onClick={() => void keep()}>
-          Save
-        </Button>
-      </div>
+      <EditEnd busy={save.busy} cancel={close} save={() => void keep()} />
       <ProblemNotice problem={save.problem} />
     </div>
   );

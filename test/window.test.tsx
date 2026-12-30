@@ -796,6 +796,27 @@ test("a title Jira didn't take stays written, saying why, until it does", async 
   ]);
 });
 
+test("in the hand a title being written has Cancel, which puts it back, and Save; the desk has neither", async () => {
+  const { run, container, pick } = await drawWindow();
+  await pick("WEB-214");
+  const before = heading(container);
+  expect(named(container, "Save")).toBeUndefined();
+  await writeTitle(container, "Coupon total");
+  await act(async () => press(named(container, "Cancel")));
+  expect(heading(container)).toBe(before);
+  expect(run.callsOf(issuesService.retitle)).toEqual([]);
+  await writeTitle(container, "Coupon total");
+  await act(async () => press(named(container, "Save")));
+  expect(run.callsOf(issuesService.retitle)).toEqual([{ key: "WEB-214", title: "Coupon total" }]);
+  expect(titleField(container)).toBeNull();
+  page.hand = false;
+  const desk = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+  );
+  await writeTitle(desk.container, "Coupon total");
+  expect(named(desk.container, "Save") ?? named(desk.container, "Cancel")).toBeUndefined();
+});
+
 test("in the hand Back sends no half-typed title; Done does, and an untouched one closes", async () => {
   const { run, container, back, pick } = await drawWindow();
   await pick("WEB-214");
