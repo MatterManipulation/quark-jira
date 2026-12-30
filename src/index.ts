@@ -75,6 +75,13 @@ const entryOf = (issue: Issue) => ({
   target: Palette.open(views.inbox, { key: issue.key }),
 });
 
+/** Markdown as a person types it in a box: a single new line is a line break
+ * (two spaces before it say so), but in code. An agent's is left as written. */
+const breaking = (typed: string) =>
+  typed.replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`+)[^`]+\2|(?<=[^\n\\])\n(?=[^\n])/g, (found) =>
+    found === "\n" ? "  \n" : found,
+  );
+
 export default defineQuark({
   services: [issuesService, IssueGluon],
   commands,
@@ -474,7 +481,7 @@ export default defineQuark({
             const made = yield* create(input);
             return { key: made.key };
           }),
-          sendComment: ({ key, markdown }) => sendComment(key, markdown),
+          sendComment: ({ key, markdown }) => sendComment(key, breaking(markdown)),
           retitle: ({ key, title }) => edit(key, { title }),
           setDescription: ({ key, markdown }) =>
             Effect.andThen(replaceable(key), edit(key, { description: markdown })),
