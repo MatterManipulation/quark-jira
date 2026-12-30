@@ -28,14 +28,16 @@ function Comment({ comment, drawing, now }: { comment: Shown; drawing: Drawing; 
 }
 
 export function Comments({
-  site,
+  account,
   issueKey,
   drawing,
   updated,
   foot,
   hand,
+  unread,
 }: {
-  site: string;
+  /** Whose drafts they are. */
+  account: string;
   issueKey: string;
   drawing: Drawing;
   /** The page's foot, where the box to answer sits under what scrolls. */
@@ -44,19 +46,23 @@ export function Comments({
   hand: boolean;
   /** When the list saw the issue change: the comments are read again. */
   updated: number | undefined;
+  /** Hears whether the latest are still to be read. */
+  unread: (is: boolean) => void;
 }) {
   const now = useNow();
   const latest = useRead(issuesService.comments, { key: issueKey });
   const more = useCall(issuesService.comments);
   const send = useCall(issuesService.sendComment);
   const [earlier, setEarlier] = useState<readonly Shown[]>([]);
-  const at = draftAt(site, issueKey, "comment");
+  const at = draftAt(account, issueKey, "comment");
   const draft = useDraft(at);
   const setDraft = (words: string) => keepDraft(at, words || undefined);
   const { again } = latest;
   useEffect(() => {
     if (updated !== undefined) again();
   }, [updated, again]);
+  const waits = latest.kind !== "ready";
+  useEffect(() => unread(waits), [unread, waits]);
   // Another issue's comments start again from its latest.
   useEffect(() => setEarlier([]), [issueKey]);
   const page =
@@ -66,7 +72,7 @@ export function Comments({
   const sendIt = async () => {
     const markdown = draft.trim();
     if (markdown === "") return;
-    const ran = await send.run({ key: issueKey, markdown });
+    const ran = await send.run({ key: issueKey, markdown, ...(hand && { breaks: true }) });
     if (!ran.ok) return;
     setDraft("");
     sent.current = true;

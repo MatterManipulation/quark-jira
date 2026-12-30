@@ -59,6 +59,13 @@ export class DescriptionBeyondMarkdown extends CodedError<DescriptionBeyondMarkd
   },
 ) {}
 
+/** Someone changed the description since the person began to write over it:
+ * nothing is written until they save knowing it. */
+export class DescriptionChanged extends CodedError<DescriptionChanged>()("DESCRIPTION_CHANGED", {
+  message: "The description changed in Jira since you began.",
+  guidance: "Save again to replace it with yours, or Cancel to see it.",
+}) {}
+
 /** Jira answered, and refused: its own words say why. */
 export class JiraRefused extends CodedError<JiraRefused>()("JIRA_REFUSED", {
   fields: { words: Schema.String, status: Schema.Finite },

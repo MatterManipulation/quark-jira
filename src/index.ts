@@ -24,9 +24,11 @@ import { markdownToAdf } from "marklassian";
 import { views } from "../ui/views.ts";
 import { adfOf } from "./adf/adf.ts";
 import { beyondMarkdown } from "./adf/markdownable.ts";
+import { toMarkdown } from "./adf/to-markdown.ts";
 import { makeChanges, named } from "./changes.ts";
 import {
   DescriptionBeyondMarkdown,
+  DescriptionChanged,
   IssueNotLoaded,
   JiraUnreadable,
   NoIssueTypes,
@@ -75,8 +77,8 @@ const entryOf = (issue: Issue) => ({
   target: Palette.open(views.inbox, { key: issue.key }),
 });
 
-/** Markdown as a person types it in a box: a single new line is a line break
- * (two spaces before it say so), but in code. An agent's is left as written. */
+/** Markdown as a person types it on a phone: a single new line is a line break
+ * (two spaces before it say so), but in code. */
 const breaking = (typed: string) =>
   typed.replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`+)[^`]+\2|(?<=[^\n\\])\n(?=[^\n])/g, (found) =>
     found === "\n" ? "  \n" : found,
@@ -358,7 +360,8 @@ export default defineQuark({
       }),
     });
     /** Refuses to write over a description holding what Markdown can't
-     * carry, as Jira holds it now: the window's door and an agent's alike. */
+     * carry, as Jira holds it now: the window's door and an agent's alike.
+     * Else that description, as Markdown. */
     const replaceable = (key: string) =>
       Effect.gen(function* () {
         const raw = yield* session.ask(requests.issue(key, ["description"], ""));
@@ -366,6 +369,7 @@ export default defineQuark({
         const doc = adfOf(answer.fields.description);
         const held = doc === null ? [] : beyondMarkdown(doc);
         if (held.length > 0) return yield* new DescriptionBeyondMarkdown({ key, held });
+        return doc === null ? "" : toMarkdown(doc);
       });
 
     const edit = (key: string, fields: { title?: string; description?: string }) =>
@@ -481,10 +485,14 @@ export default defineQuark({
             const made = yield* create(input);
             return { key: made.key };
           }),
-          sendComment: ({ key, markdown }) => sendComment(key, breaking(markdown)),
+          sendComment: ({ key, markdown, breaks }) =>
+            sendComment(key, breaks === true ? breaking(markdown) : markdown),
           retitle: ({ key, title }) => edit(key, { title }),
-          setDescription: ({ key, markdown }) =>
-            Effect.andThen(replaceable(key), edit(key, { description: markdown })),
+          setDescription: Effect.fn(function* ({ key, markdown, over }) {
+            const now = yield* replaceable(key);
+            if (over !== undefined && over !== now) return yield* new DescriptionChanged();
+            yield* edit(key, { description: markdown });
+          }),
 
           findIssues: (input) => find(input),
           readIssue: Effect.fn(function* ({ key }) {

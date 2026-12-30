@@ -22,7 +22,7 @@ import {
   WindowActions,
   WindowDock,
 } from "@matter/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { adfOf } from "../../src/adf/adf.ts";
 import { beyondMarkdown, beyondMarkdownLine } from "../../src/adf/markdownable.ts";
 import { toMarkdown } from "../../src/adf/to-markdown.ts";
@@ -35,17 +35,37 @@ import { OpenOutside } from "../OpenOutside.tsx";
 import { StatusMark } from "../StatusMark.tsx";
 import { Adf, type Drawing } from "./Adf.tsx";
 import { Comments } from "./Comments.tsx";
-import { draftAt, keepDraft, useDraft, useHasDraft } from "./drafts.ts";
+import { draftAt, draftOf, keepDraft, useDraft, useHasDraft } from "./drafts.ts";
 import "./page.css";
 
-/** The title, as a heading a press makes a field: Enter keeps, Escape puts back. */
-function Title({ issue }: { issue: Issue }) {
+/** The title, as a heading a press makes a field, open until Jira took what it
+ * says: Enter keeps, Escape puts back. Leaving it keeps too, but in the hand,
+ * where Back leaves it half typed, and its draft at `at` there. */
+function Title({
+  issue,
+  at,
+  hand,
+  again,
+}: {
+  issue: Issue;
+  at: string;
+  hand: boolean;
+  again: () => void;
+}) {
   const retitle = useCall(issuesService.retitle);
-  const [draft, setDraft] = useState<string | null>(null);
-  const keep = () => {
-    const title = draft?.trim() ?? "";
+  const [draft, setWords] = useState((hand && draftOf(at)) || null);
+  const setDraft = (words: string | null) => {
+    setWords(words);
+    if (hand) keepDraft(at, words ?? undefined);
+  };
+  // Coming back to it raises no keyboard.
+  const [began, setBegan] = useState(false);
+  const title = draft?.trim() ?? "";
+  const changed = title !== "" && title !== issue.title;
+  const keep = async () => {
+    if (changed && !(await retitle.run({ key: issue.key, title })).ok) return;
     setDraft(null);
-    if (title !== "" && title !== issue.title) void retitle.run({ key: issue.key, title });
+    if (changed) again();
   };
   return (
     <>
@@ -55,9 +75,12 @@ function Title({ issue }: { issue: Issue }) {
             type="button"
             className="jira-page-title-press"
             title="Rename"
-            onClick={() => setDraft(issue.title)}
+            onClick={() => {
+              setBegan(true);
+              setDraft(issue.title);
+            }}
           >
-            {retitle.busy ? "…" : issue.title}
+            {issue.title}
           </button>
         </h1>
       ) : (
@@ -65,16 +88,19 @@ function Title({ issue }: { issue: Issue }) {
           className="jira-page-title-field"
           aria-label="Title"
           maxLength={255}
-          // The person just pressed the title to edit it.
-          autoFocus
+          autoFocus={began}
+          enterKeyHint="done"
           value={draft}
+          readOnly={retitle.busy}
           onChange={(event) => setDraft(event.target.value)}
-          onBlur={keep}
+          onBlur={() => {
+            if (!hand || !changed) void keep();
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              keep();
-            } else if (event.key === "Escape") {
+              void keep();
+            } else if (event.key === "Escape" && !retitle.busy) {
               event.preventDefault();
               setDraft(null);
             }
@@ -201,19 +227,40 @@ const describedBy = (page: Page) => {
 function DescriptionEditor({
   issueKey,
   at,
+  overAt,
   began,
+  hand,
+  again,
 }: {
   issueKey: string;
-  /** Where its draft is kept. */
+  /** Where its draft is kept, and what it was begun from. */
   at: string;
+  overAt: string;
   /** The person just asked to write it, and hasn't come back to it. */
   began: boolean;
+  /** Saved there, it says first when Jira's changed since the person began. */
+  hand: boolean;
+  /** Reads the issue again. */
+  again: () => void;
 }) {
   const draft = useDraft(at);
-  const close = () => keepDraft(at, undefined);
   const save = useCall(issuesService.setDescription);
+  const close = () => {
+    keepDraft(at, undefined);
+    keepDraft(overAt, undefined);
+  };
   const keep = async () => {
-    if ((await save.run({ key: issueKey, markdown: draft })).ok) close();
+    const over = hand ? draftOf(overAt) : undefined;
+    const ran = await save.run({
+      key: issueKey,
+      markdown: draft,
+      ...(over !== undefined && { over }),
+    });
+    if (ran.ok) close();
+    // Said once: the next Save replaces it, and Cancel shows it.
+    else if (ran.problem?.code === "DESCRIPTION_CHANGED") keepDraft(overAt, undefined);
+    else return;
+    again();
   };
   return (
     <div className="jira-description-edit">
@@ -222,19 +269,20 @@ function DescriptionEditor({
         className="jira-description-field"
         autoFocus={began}
         value={draft}
+        readOnly={save.busy}
         onChange={(event) => keepDraft(at, event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             void keep();
-          } else if (event.key === "Escape") {
+          } else if (event.key === "Escape" && !save.busy) {
             event.preventDefault();
             close();
           }
         }}
       />
       <div className="jira-description-actions">
-        <Button size="sm" variant="ghost" onClick={close}>
+        <Button size="sm" variant="ghost" disabled={save.busy} onClick={close}>
           Cancel
         </Button>
         <Button size="sm" variant="primary" busy={save.busy} onClick={() => void keep()}>
@@ -260,13 +308,13 @@ function Description({
   /** Edited from the page's "…" there, with no button beside it. */
   hand: boolean;
   /** What is being written in its place, while it is. */
-  editing: { at: string; began: boolean } | undefined;
+  editing: { at: string; overAt: string; began: boolean; again: () => void } | undefined;
   /** Starts writing it, from these words. */
   write: (markdown: string) => void;
 }) {
   const { doc, held } = describedBy(page);
   const editable = held.length === 0;
-  if (editing) return <DescriptionEditor issueKey={page.issue.key} {...editing} />;
+  if (editing) return <DescriptionEditor issueKey={page.issue.key} hand={hand} {...editing} />;
   if (doc === null && hand) return null;
   if (doc === null)
     return (
@@ -435,11 +483,15 @@ export function IssuePage({
   const openKeys = useCommandKeys(commands.openInJira);
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   const site = connection.connected?.site ?? "";
-  const at = draftAt(site, issueKey, "description");
+  const me = connection.connected?.me.accountId ?? "";
+  const account = `${site}/${me}`;
+  const at = draftAt(account, issueKey, "description");
+  const overAt = draftAt(account, issueKey, "over");
   const editing = useHasDraft(at);
   const [began, setBegan] = useState(false);
   const write = (markdown: string) => {
     setBegan(true);
+    keepDraft(overAt, markdown);
     keepDraft(at, markdown);
   };
   // The window's page in the hand: its head and its bar are Matter's.
@@ -460,13 +512,17 @@ export function IssuePage({
       : read.kind === "loading" || read.kind === "failed"
         ? read.last
         : undefined;
-  // Leaving an issue that was read counts as having looked at it.
+  // Leaving an issue that was read counts as having looked at it; in the hand
+  // not while what is new on it is still to be read.
   const beforeThem = last !== undefined && !away;
+  const [unread, setUnread] = useState(false);
+  const missed = useEffectEvent(() => hand && (unread || read.kind !== "ready"));
   useEffect(() => {
     if (!beforeThem || looked === undefined) return;
-    return () => void looked({ key: issueKey });
+    return () => {
+      if (!missed()) void looked({ key: issueKey });
+    };
   }, [beforeThem, looked, issueKey]);
-  const me = connection.connected?.me.accountId ?? "";
   if (last === undefined) {
     if (read.kind === "failed" && hand)
       return (
@@ -485,6 +541,8 @@ export function IssuePage({
     images: last.images,
     openLink: (href) => void client.openExternal(href),
   };
+  const titleAt = draftAt(account, issueKey, "title");
+  const title = <Title key={titleAt} issue={issue} at={titleAt} hand={hand} again={again} />;
   const related = (
     <>
       <Related
@@ -499,12 +557,13 @@ export function IssuePage({
       <Related title="Linked issues" rows={last.links} open={open} />
       <MoreFields fields={last.more} />
       <Comments
-        site={site}
+        account={account}
         issueKey={issue.key}
         drawing={drawing}
         updated={updated}
         foot={foot}
         hand={hand}
+        unread={setUnread}
       />
     </>
   );
@@ -514,7 +573,7 @@ export function IssuePage({
       drawing={drawing}
       client={client}
       hand={hand}
-      editing={editing ? { at, began } : undefined}
+      editing={editing ? { at, overAt, began, again } : undefined}
       write={write}
     />
   );
@@ -532,7 +591,7 @@ export function IssuePage({
           openSite={drawing.openLink}
         />
         <div className="jira-page-body">
-          <Title issue={issue} />
+          {title}
           <HandFacts issue={issue} />
           {stale}
           {description}
@@ -558,7 +617,7 @@ export function IssuePage({
             <span className="jira-page-key">
               {issue.key} · {issue.type}
             </span>
-            <Title issue={issue} />
+            {title}
           </div>
           <div className="jira-page-actions">
             <Tooltip

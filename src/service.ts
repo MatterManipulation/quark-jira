@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { views } from "../ui/views.ts";
 import {
   DescriptionBeyondMarkdown,
+  DescriptionChanged,
   JiraLimited,
   JiraRefused,
   JiraUnreachable,
@@ -216,11 +217,16 @@ export const issuesService = defineService("issues", {
     output: Schema.Struct({ key: Schema.String }),
     errors: [...asking, NoProjects, NoIssueTypes],
   },
-  sendComment: { input: { key: IssueKey, markdown: Markdown }, errors: asking },
+  sendComment: {
+    /** `breaks`: its single new lines are line breaks, as typed on a phone. */
+    input: { key: IssueKey, markdown: Markdown, breaks: Schema.optionalKey(Schema.Boolean) },
+    errors: asking,
+  },
   retitle: { input: { key: IssueKey, title: TitleInput }, errors: asking },
   setDescription: {
-    input: { key: IssueKey, markdown: Schema.String },
-    errors: [...asking, DescriptionBeyondMarkdown],
+    /** `over`: the description the person began from; refused where it isn't Jira's now. */
+    input: { key: IssueKey, markdown: Schema.String, over: Schema.optionalKey(Schema.String) },
+    errors: [...asking, DescriptionBeyondMarkdown, DescriptionChanged],
   },
 
   // Agents' tools: the same acts, waiting for Jira's answer.
