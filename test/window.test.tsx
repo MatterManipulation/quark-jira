@@ -706,13 +706,17 @@ test("what one account was writing isn't there for another on the same site", as
 });
 
 const CHANGED = "The description changed in Jira since you began.";
+/** Jira's side of a save: refused where the person began from other words than `reading`'s. */
+const keepsNewer =
+  (reading: Reading) =>
+  ({ over }: { over?: string }) => {
+    if (over !== undefined && over !== reading.description)
+      throw testFailure({ code: "DESCRIPTION_CHANGED", message: CHANGED });
+  };
 test("in the hand Save goes with what the person began from; Jira's changed, it says so and the next Save replaces it", async () => {
   const reading: Reading = { fails: false, description: "Before." };
   const { run, container, pick } = await drawWindow(reading);
-  run.on(issuesService.setDescription, ({ over }) => {
-    if (over !== undefined && over !== reading.description)
-      throw testFailure({ code: "DESCRIPTION_CHANGED", message: CHANGED });
-  });
+  run.on(issuesService.setDescription, keepsNewer(reading));
   await pick("WEB-214");
   await act(async () => press(named(container, "Edit description")));
   await write(editor(container), "Mine.");
@@ -725,6 +729,54 @@ test("in the hand Save goes with what the person began from; Jira's changed, it 
   expect(run.callsOf(issuesService.setDescription)).toEqual([
     { key: "WEB-214", markdown: "Mine.", over: "Before." },
     { key: "WEB-214", markdown: "Mine." },
+  ]);
+});
+
+test("the yes to replace a changed description goes with its warning: coming back to the draft, Save asks again", async () => {
+  const reading: Reading = { fails: false, description: "Before." };
+  const { run, container, back, pick } = await drawWindow(reading);
+  run.on(issuesService.setDescription, keepsNewer(reading));
+  await pick("WEB-214");
+  await act(async () => press(named(container, "Edit description")));
+  await write(editor(container), "Mine.");
+  reading.description = "Theirs.";
+  await act(async () => press(named(container, "Save")));
+  expect(container.textContent).toContain(CHANGED);
+  await back();
+  await pick("WEB-221");
+  await back();
+  await pick("WEB-214");
+  expect(editor(container).value).toBe("Mine.");
+  expect(container.textContent).not.toContain(CHANGED);
+  await act(async () => press(named(container, "Save")));
+  expect(container.textContent).toContain(CHANGED);
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Mine.", over: "Before." },
+    { key: "WEB-214", markdown: "Mine.", over: "Before." },
+  ]);
+  await act(async () => press(named(container, "Cancel")));
+});
+
+test("an issue opened large from a conversation on a phone keeps the person's words as its window does", async () => {
+  page.hand = true;
+  const reading: Reading = { fails: false, description: "Before." };
+  const { run, container } = await draw(
+    <IssueHeld id="WEB-214" place="pane" framed open={() => {}} client={testClient()} />,
+    null,
+    reading,
+  );
+  run.on(issuesService.setDescription, keepsNewer(reading));
+  await act(async () => press(container.querySelector('[aria-label="Edit description"]')));
+  await write(editor(container), "Mine.");
+  reading.description = "Theirs.";
+  await act(async () => press(named(container, "Save")));
+  expect(container.textContent).toContain(CHANGED);
+  await act(async () => press(named(container, "Cancel")));
+  const field = container.querySelector<HTMLTextAreaElement>("textarea.jira-composer-field");
+  await write(field as HTMLTextAreaElement, "One\ntwo");
+  await strike(field, "Enter");
+  expect(run.callsOf(issuesService.sendComment)).toEqual([
+    { key: "WEB-214", markdown: "One\ntwo", breaks: true },
   ]);
 });
 

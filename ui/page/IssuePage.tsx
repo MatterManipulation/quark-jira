@@ -253,7 +253,6 @@ function DescriptionEditor({
   at,
   overAt,
   began,
-  hand,
   again,
 }: {
   issueKey: string;
@@ -262,29 +261,28 @@ function DescriptionEditor({
   overAt: string;
   /** The person just asked to write it, and hasn't come back to it. */
   began: boolean;
-  /** Saved there, it says first when Jira's changed since the person began. */
-  hand: boolean;
   /** Reads the issue again. */
   again: () => void;
 }) {
   const draft = useDraft(at);
   const save = useCall(issuesService.setDescription);
+  const hand = useInHand();
+  const warned = save.problem?.code === "DESCRIPTION_CHANGED";
   const close = () => {
     keepDraft(at, undefined);
     keepDraft(overAt, undefined);
   };
   const keep = async () => {
-    const over = hand ? draftOf(overAt) : undefined;
+    // In the hand it says first when Jira's changed since the person began. While
+    // that shows, Save replaces it and Cancel shows it.
+    const over = hand && !warned ? draftOf(overAt) : undefined;
     const ran = await save.run({
       key: issueKey,
       markdown: draft,
       ...(over !== undefined && { over }),
     });
     if (ran.ok) close();
-    // Said once: the next Save replaces it, and Cancel shows it.
-    else if (ran.problem?.code === "DESCRIPTION_CHANGED") keepDraft(overAt, undefined);
-    else return;
-    again();
+    if (ran.ok || ran.problem?.code === "DESCRIPTION_CHANGED") again();
   };
   return (
     <div className="jira-description-edit">
@@ -331,7 +329,7 @@ function Description({
 }) {
   const { doc, held } = describedBy(page);
   const editable = held.length === 0;
-  if (editing) return <DescriptionEditor issueKey={page.issue.key} hand={hand} {...editing} />;
+  if (editing) return <DescriptionEditor issueKey={page.issue.key} {...editing} />;
   if (doc === null && hand) return null;
   if (doc === null)
     return (

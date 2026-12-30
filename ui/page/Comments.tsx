@@ -2,7 +2,14 @@
 // away, and a box at the foot to write one: Enter sends, Shift+Enter starts
 // a new line, Markdown in and Jira's format out.
 import { useCall, useRead } from "@matter/sdk/window";
-import { ProblemNotice, relativeTime, TextAreaField, useNow, WindowDock } from "@matter/ui";
+import {
+  ProblemNotice,
+  relativeTime,
+  TextAreaField,
+  useInHand,
+  useNow,
+  WindowDock,
+} from "@matter/ui";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { adfOf } from "../../src/adf/adf.ts";
@@ -56,6 +63,8 @@ export function Comments({
   const [earlier, setEarlier] = useState<readonly Shown[]>([]);
   const at = draftAt(account, issueKey, "comment");
   const draft = useDraft(at);
+  // On a phone its new lines are line breaks, the bar's field or not.
+  const breaks = useInHand();
   const setDraft = (words: string) => keepDraft(at, words || undefined);
   const { again } = latest;
   useEffect(() => {
@@ -72,7 +81,7 @@ export function Comments({
   const sendIt = async () => {
     const markdown = draft.trim();
     if (markdown === "") return;
-    const ran = await send.run({ key: issueKey, markdown, ...(hand && { breaks: true }) });
+    const ran = await send.run({ key: issueKey, markdown, ...(breaks && { breaks }) });
     if (!ran.ok) return;
     setDraft("");
     sent.current = true;
