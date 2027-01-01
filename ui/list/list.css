@@ -220,9 +220,16 @@
 .jira-row-item {
   position: relative;
   content-visibility: auto;
-  contain-intrinsic-height: auto calc(35px + 1.45 * 0.74rem);
+  contain-intrinsic-height: auto calc(17px + 1.45 * 0.74rem + round(1.22 * 0.9rem, 1px));
   overflow-clip-margin: 3px;
   animation: jira-row-arrive var(--matter-motion-arrive) var(--matter-ease-out);
+}
+/* Safari has no such margin and would cut the ring. Only there: switching
+   a row at each arrow key costs. */
+@supports not (overflow-clip-margin: 3px) {
+  .jira-row-item:has(:focus-visible) {
+    content-visibility: visible;
+  }
 }
 @keyframes jira-row-arrive {
   from {
