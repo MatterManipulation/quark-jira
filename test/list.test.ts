@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { startQuark } from "@matter/testing";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { groupsOf, type Kept } from "../src/inbox.ts";
@@ -9,7 +10,7 @@ import { Http } from "../src/jira/http.ts";
 import type { Issue } from "../src/model.ts";
 import { issuesService, UNDO_MS } from "../src/service.ts";
 import { SNAPSHOT_JQL } from "../src/snapshot.ts";
-import { doc, EMAIL, FakeJira, ME, SAM, SITE, siteAt } from "./fake-jira.ts";
+import { doc, EMAIL, FakeJira, json, ME, SAM, SITE, siteAt } from "./fake-jira.ts";
 import { advance, attaching, connected, recording, START, typesToken } from "./support.ts";
 
 const MINUTE = 60 * 1000;
@@ -53,13 +54,155 @@ it.effect(
         doneRecently: ["WEB-199"],
         watching: ["OPS-12", "WEB-250"],
       });
-      // One search of the list, then one read of what asked, for the open ones of yours.
+      // One search of the list, then one read of what asked, for the open ones
+      // of yours changed in the day before the site was connected.
       const searches = site.jiraRequests.filter((each) => each.path === "/rest/api/3/search/jql");
       expect(searches.map((each) => (each.body as { jql: string }).jql)).toEqual([
         SNAPSHOT_JQL,
-        "key in (WEB-214,WEB-221,WEB-230,WEB-231,WEB-200,WEB-240,WEB-180)",
+        "key in (WEB-214,WEB-221)",
       ]);
     }),
+);
+
+/** Whether a request reads what asked for the person. */
+const readsActivity = (request: { body?: string }) => request.body?.includes('"key in (') === true;
+
+/** Someone comments on the issue, now by the site's clock. */
+const comments = (site: FakeJira, key: string, words: string) => {
+  const issue = site.issue(key);
+  issue.comments.push({
+    id: `${key}-${site.time}`,
+    author: SAM.accountId,
+    created: site.time,
+    body: doc(words),
+  });
+  issue.updated = site.time;
+};
+
+it.effect("the list shows before what asks for you is read, which an agent's find waits for", () =>
+  Effect.gen(function* () {
+    const site = new FakeJira(siteAt(START), START);
+    const gate = yield* Deferred.make<void>();
+    site.before = (request) => (readsActivity(request) ? Deferred.await(gate) : Effect.void);
+    const { quark: run } = yield* connected({ site, permissions: { read: true } });
+    expect(yield* groupsNow(run)).toMatchObject({
+      needsYou: [],
+      inProgress: ["WEB-214", "WEB-221", "WEB-200"],
+    });
+    const finding = yield* Effect.forkChild(run.agent.call(issuesService.findIssues, {}));
+    yield* advance(site, 1000);
+    expect(finding.pollUnsafe()).toBeUndefined();
+    yield* Deferred.succeed(gate, undefined);
+    const found = yield* Fiber.join(finding);
+    expect(found.issues[0]?.key).toBe("WEB-214");
+    expect((yield* groupsNow(run)).needsYou).toEqual(["WEB-214"]);
+  }),
+);
+
+it.effect(
+  "a page of what asks for you that fails is asked again, and the pages that came stay",
+  () =>
+    Effect.gen(function* () {
+      const site = new FakeJira(siteAt(START), START);
+      const [like] = site.issues.filter(({ key }) => key === "WEB-240");
+      if (like === undefined) throw new Error("An issue to copy");
+      for (let n = 0; n < 60; n++) {
+        site.issues.push({ ...like, key: `NEW-${n}`, comments: [] });
+        site.time = START - (n + 1) * MINUTE;
+        comments(site, `NEW-${n}`, "Can you look?");
+      }
+      site.time = START;
+      let pages = 0;
+      site.override = (request) =>
+        readsActivity(request) && ++pages === 2 ? json(429, {}) : undefined;
+      const { quark: run } = yield* connected({ site, permissions: { read: true } });
+      yield* run.until(issuesService.failure, (each) => each !== null);
+      expect((yield* groupsNow(run)).needsYou).toHaveLength(50);
+      // An agent isn't answered without what is missing: its find asks again.
+      site.asked = [];
+      const found = yield* run.agent.call(issuesService.findIssues, { words: "release" });
+      expect(found.issues).toHaveLength(25);
+      expect((yield* groupsNow(run)).needsYou).toHaveLength(61);
+      const again = site.jiraRequests.map((each) => (each.body as { jql: string }).jql);
+      expect(again).toHaveLength(2);
+      expect(again[1]?.split(",")).toHaveLength(12);
+      expect(yield* run.read(issuesService.failure)).toBeNull();
+    }),
+);
+
+it.effect("what asks for you is read to its end where Jira's page is shorter than asked", () =>
+  Effect.gen(function* () {
+    const site = new FakeJira(siteAt(START), START);
+    site.time = START - 2 * 60 * MINUTE;
+    comments(site, "WEB-221", "Can you look?");
+    site.time = START;
+    site.override = (request) =>
+      readsActivity(request)
+        ? site.answer({
+            ...request,
+            body: JSON.stringify({ ...JSON.parse(request.body ?? ""), maxResults: 1 }),
+          })
+        : undefined;
+    const { quark: run } = yield* connected({ site });
+    yield* run.call(issuesService.refresh);
+    expect((yield* groupsNow(run)).needsYou).toEqual(["WEB-214", "WEB-221"]);
+  }),
+);
+
+it.effect("a comment needs you even where an agent read its issue before the check", () =>
+  Effect.gen(function* () {
+    const { quark: run, site } = yield* connected({ permissions: { read: true } });
+    yield* advance(site, MINUTE);
+    comments(site, "WEB-230", "Can you look?");
+    comments(site, "WEB-231", "And at this?");
+    yield* run.agent.call(issuesService.readIssue, { key: "WEB-230" });
+    yield* run.agent.call(issuesService.findIssues, { jql: "project = WEB" });
+    yield* run.call(issuesService.refresh);
+    expect((yield* groupsNow(run)).needsYou).toEqual(["WEB-230", "WEB-231", "WEB-214"]);
+  }),
+);
+
+it.effect("what asks for you is asked again while Jira's search is behind the issue", () =>
+  Effect.gen(function* () {
+    const { quark: run, site } = yield* connected();
+    yield* advance(site, MINUTE);
+    const before = structuredClone(site.issue("WEB-230"));
+    comments(site, "WEB-230", "Can you look?");
+    const now = site.issues;
+    site.before = (request) =>
+      Effect.sync(() => {
+        site.issues = readsActivity(request)
+          ? now.map((each) => (each.key === "WEB-230" ? before : each))
+          : now;
+      });
+    yield* run.call(issuesService.refresh);
+    expect((yield* groupsNow(run)).needsYou).toEqual(["WEB-214"]);
+    site.before = () => Effect.void;
+    site.issues = now;
+    yield* run.call(issuesService.refresh);
+    expect((yield* groupsNow(run)).needsYou).toEqual(["WEB-230", "WEB-214"]);
+  }),
+);
+
+it.effect("a site disconnected while its list is read leaves nothing of it", () =>
+  Effect.gen(function* () {
+    const { quark: run, site, recorded } = yield* connected();
+    const reached = yield* Deferred.make<void>();
+    const gate = yield* Deferred.make<void>();
+    site.before = () => Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate));
+    const checking = yield* Effect.forkChild(Effect.exit(run.call(issuesService.refresh)));
+    yield* Deferred.await(reached);
+    yield* run.call(issuesService.disconnect);
+    yield* Deferred.succeed(gate, undefined);
+    yield* Fiber.join(checking);
+    expect(yield* run.read(issuesService.issues)).toEqual([]);
+    expect(recorded.palette).toEqual([]);
+    expect(yield* run.read(issuesService.loaded)).toBe(false);
+    // Connected again, its list doesn't start with that check's failure.
+    site.before = (request) => (request.url.endsWith("/search/jql") ? Effect.never : Effect.void);
+    yield* run.call(issuesService.connect, { site: SITE, email: EMAIL });
+    expect(yield* run.read(issuesService.failure)).toBeNull();
+  }),
 );
 
 it.effect("a quiet hour on screen is thirty searches and nothing more", () =>

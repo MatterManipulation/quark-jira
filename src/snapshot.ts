@@ -7,6 +7,7 @@ import type { StateWriteFailed } from "@matter/sdk";
 import type { GluonChanges, Palette } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import { type Kept, seenAt } from "./inbox.ts";
 import { requests } from "./jira/api.ts";
 import {
   activityOf,
@@ -60,10 +61,6 @@ export const withPending = (issue: Issue, pending: Pending | undefined, now: num
 export const newer = (before: Issue | undefined, after: Issue): Issue =>
   before !== undefined && before.updated > after.updated ? before : after;
 
-/** The keys of `next` that are new or changed since `before`. */
-export const changedKeys = (before: ReadonlyMap<string, Issue>, next: readonly Issue[]) =>
-  next.filter((issue) => before.get(issue.key)?.updated !== issue.updated).map(({ key }) => key);
-
 export interface SnapshotStates {
   readonly issues: {
     readonly set: (value: readonly Issue[]) => Effect.Effect<void, StateWriteFailed>;
@@ -87,6 +84,8 @@ export const makeSnapshot = (
     const pending = yield* Ref.make<ReadonlyMap<string, Pending>>(new Map());
     /** Issues read for a page or an agent beyond the snapshot, by key. */
     const read = yield* Ref.make<ReadonlyMap<string, Issue>>(new Map());
+    /** Each issue's `updated` when what asks for you on it was last read. */
+    const activityAsOf = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
     const shown = Effect.gen(function* () {
       const at = yield* now;
@@ -115,31 +114,42 @@ export const makeSnapshot = (
         ),
         (some) =>
           Effect.gen(function* () {
-            const answer = yield* decodePage(
-              yield* session.ask(
-                requests.search({
-                  jql: `key in (${some.join(",")})`,
-                  fields: ["comment", "reporter", "created"],
-                  expand: "changelog",
-                  max: ACTIVITY_PAGE,
-                }),
-              ),
-              "your issues' comments",
-            );
-            const found = answer.issues.flatMap(
-              (raw) => activityOf(raw, connection.me.accountId) ?? [],
-            );
-            yield* states.activity
-              .change((draft) => {
-                for (const { key, activity } of found) draft[key] = activity;
-              })
-              .pipe(Effect.orDie);
+            let next: string | undefined;
+            do {
+              const answer = yield* decodePage(
+                yield* session.ask(
+                  requests.search({
+                    jql: `key in (${some.join(",")})`,
+                    fields: ["comment", "reporter", "created", "updated"],
+                    expand: "changelog",
+                    max: ACTIVITY_PAGE,
+                    next,
+                  }),
+                ),
+                "your issues' comments",
+              );
+              const found = answer.issues.flatMap(
+                (raw) => activityOf(raw, connection.me.accountId) ?? [],
+              );
+              yield* states.activity
+                .change((draft) => {
+                  for (const { key, activity } of found) draft[key] = activity;
+                })
+                .pipe(Effect.orDie);
+              yield* Ref.update(
+                activityAsOf,
+                (was) =>
+                  new Map([...was, ...found.map((each) => [each.key, each.updated] as const)]),
+              );
+              next = answer.nextPageToken ?? undefined;
+            } while (next !== undefined);
           }),
         { discard: true },
       );
 
-    /** One check: the search, a page at a time to `MOST`. */
-    const check = Effect.gen(function* () {
+    /** A check's first half, the list: the search, a page at a time to
+     * `MOST`, shown as soon as it is read. */
+    const checkList = Effect.gen(function* () {
       const connection = yield* session.connection;
       const issues: Issue[] = [];
       let next: string | undefined;
@@ -159,25 +169,38 @@ export const makeSnapshot = (
         issues.push(...answer.issues.flatMap((raw) => issueOf(raw, connection.fields) ?? []));
         next = answer.nextPageToken ?? undefined;
       } while (next !== undefined && issues.length < MOST);
-      const before = yield* Ref.get(base);
-      const mine = issues.filter(
-        (issue) =>
-          issue.assignee?.accountId === connection.me.accountId && issue.status.category !== "done",
-      );
-      const changed = new Set(changedKeys(before, mine));
+      // Disconnected while it was read, the list is nobody's: this fails.
+      yield* session.connection;
       // A search that began before a change reread its issue must not undo
       // what that reread kept: the newer of the two wins.
       yield* Ref.update(
         base,
         (was) => new Map(issues.map((issue) => [issue.key, newer(was.get(issue.key), issue)])),
       );
-      yield* readActivity(
-        connection,
-        mine.filter((issue) => changed.has(issue.key)).map(({ key }) => key),
-      );
       yield* publish;
-      return issues.length;
     });
+
+    /** Its second half, what asks for you: read for your open issues changed
+     * since you last looked at them, as nothing older asks, where what was
+     * last read of one is older than the issue. */
+    const checkActivity = (kept: Kept) =>
+      Effect.gen(function* () {
+        const connection = yield* session.connection;
+        const asOf = yield* Ref.get(activityAsOf);
+        const unread = [...(yield* Ref.get(base)).values()].filter(
+          (issue) =>
+            issue.assignee?.accountId === connection.me.accountId &&
+            issue.status.category !== "done" &&
+            issue.updated > seenAt(issue.key, kept) &&
+            issue.updated > (asOf.get(issue.key) ?? 0),
+        );
+        if (unread.length === 0) return;
+        // A held issue says whether it needs you: told again, whatever came.
+        yield* readActivity(
+          connection,
+          unread.map(({ key }) => key),
+        ).pipe(Effect.ensuring(publish));
+      });
 
     /** Keeps a freshly read issue where the snapshot holds it (or, with
      * `add`, where it doesn't yet: one just made), unless the snapshot's is
@@ -256,6 +279,7 @@ export const makeSnapshot = (
       yield* Ref.set(base, new Map());
       yield* Ref.set(pending, new Map());
       yield* Ref.set(read, new Map());
+      yield* Ref.set(activityAsOf, new Map());
       yield* states.activity
         .change((draft) => {
           for (const key of Object.keys(draft)) delete draft[key];
@@ -265,7 +289,8 @@ export const makeSnapshot = (
     });
 
     return {
-      check,
+      checkList,
+      checkActivity,
       refreshOne,
       known,
       settled,

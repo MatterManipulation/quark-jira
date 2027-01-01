@@ -253,6 +253,7 @@ const ActivityWire = Schema.Struct({
     comment: Schema.optional(Schema.Struct({ comments: Schema.Array(Schema.Unknown) })),
     reporter: Schema.optional(Schema.NullOr(UserWire)),
     created: Schema.String,
+    updated: Schema.String,
   }),
   changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(HistoryWire) })),
 });
@@ -261,11 +262,12 @@ const activityWire = decode(ActivityWire);
 /** What on an issue may ask for `me`, from its comments and history
  * (`fields=comment&expand=changelog`): each comment by someone else, each
  * assignment to `me` by someone else, and its making when it was made
- * assigned to `me` by someone else. Newest first. */
+ * assigned to `me` by someone else. Newest first, with the issue's `updated`
+ * as of this read. */
 export const activityOf = (
   raw: unknown,
   me: string,
-): { key: string; activity: Activity[] } | null => {
+): { key: string; updated: number; activity: Activity[] } | null => {
   const wire = activityWire(raw);
   if (wire === null) return null;
   const found: Activity[] = [];
@@ -291,7 +293,11 @@ export const activityOf = (
   const reporter = wire.fields.reporter;
   if (!assignedInHistory && reporter != null && reporter.accountId !== me)
     found.push({ kind: "assigned", at: timeOf(wire.fields.created), by: reporter.displayName });
-  return { key: wire.key, activity: found.toSorted((a, b) => b.at - a.at) };
+  return {
+    key: wire.key,
+    updated: timeOf(wire.fields.updated),
+    activity: found.toSorted((a, b) => b.at - a.at),
+  };
 };
 
 /** Jira's words for a refusal: its error messages and each field's. */

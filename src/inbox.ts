@@ -45,6 +45,9 @@ export const sprintOfGroup = (issues: readonly Issue[]): string | null =>
 export const currentness = (issue: Issue, kept: Kept): "current" | "backlog" =>
   issue.sprint?.active === true || kept.pulled[issue.key] !== undefined ? "current" : "backlog";
 
+/** When the person last looked at the issue: nothing before it asks for them. */
+export const seenAt = (key: string, kept: Kept): number => kept.seen[key] ?? kept.since;
+
 /** What asks for the person on `issue` since they last looked, the newest. */
 export const askingOf = (
   issue: Issue,
@@ -52,7 +55,7 @@ export const askingOf = (
   kept: Kept,
 ): Activity | null => {
   if (issue.status.category === "done") return null;
-  const seen = kept.seen[issue.key] ?? kept.since;
+  const seen = seenAt(issue.key, kept);
   return activity?.find((each) => each.at > seen) ?? null;
 };
 

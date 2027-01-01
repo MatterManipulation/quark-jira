@@ -124,14 +124,21 @@ export default defineQuark({
     const changes = yield* makeChanges(session, snapshot, { change, look }, lane, now);
     const pages = makePages(session, snapshot);
 
-    /** When the last check ended, for an agent's fresh read. */
+    /** When the last check ended, for an agent's fresh read: never while one
+     * runs or once it failed, as what asks for the person may be missing. */
     const checkedAt = yield* Ref.make(Number.NEGATIVE_INFINITY);
     const check = Effect.gen(function* () {
       if ((yield* connection.get).connected === null) return;
-      const ran = yield* Effect.exit(snapshot.check);
-      yield* Ref.set(checkedAt, yield* now);
+      yield* Ref.set(checkedAt, Number.NEGATIVE_INFINITY);
+      const ran = yield* Effect.exit(
+        Effect.gen(function* () {
+          yield* snapshot.checkList;
+          yield* loaded.set(true);
+          yield* snapshot.checkActivity(yield* kept.get);
+        }),
+      );
       if (ran._tag === "Success") {
-        yield* loaded.set(true);
+        yield* Ref.set(checkedAt, yield* now);
         yield* failure.set(null);
         return;
       }
@@ -186,6 +193,7 @@ export default defineQuark({
           }
           yield* snapshot.clear;
           yield* loaded.set(false);
+          yield* failure.set(null);
         }).pipe(Effect.orDie, Effect.uninterruptible);
         // An Undo of the site before would be sent to it: it goes.
         yield* changes.dismiss;
