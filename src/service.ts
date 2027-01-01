@@ -63,6 +63,8 @@ export const Markdown = Schema.String.annotate({ description: "Markdown." }).che
 );
 
 const KeyInput = { key: IssueKey };
+/** The connection a window reads on, which tells its answers from another's. */
+const On = { on: Schema.optionalKey(Schema.String) };
 /** The issues a window's act takes: one row, or several picked. */
 const Keys = Schema.Array(IssueKey).check(Schema.isMinLength(1), Schema.isMaxLength(100));
 
@@ -192,9 +194,9 @@ export const issuesService = defineService("issues", {
     timeout: "5 minutes",
   },
   dismiss: {},
-  read: { input: KeyInput, output: IssuePage, errors: asking },
+  read: { input: { ...KeyInput, ...On }, output: IssuePage, errors: asking },
   comments: {
-    input: { key: IssueKey, shown: Schema.optionalKey(Schema.Finite) },
+    input: { ...KeyInput, ...On, shown: Schema.optionalKey(Schema.Finite) },
     output: CommentsPage,
     errors: asking,
   },

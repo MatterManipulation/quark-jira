@@ -149,6 +149,9 @@
 .jira-description:is(:hover, :focus-within) .jira-description-edit-press {
   opacity: 1;
 }
+.jira-description-edit-press:disabled {
+  visibility: hidden;
+}
 .jira-description-add {
   appearance: none;
   align-self: flex-start;
@@ -165,6 +168,11 @@
 .jira-description-add:hover {
   background: var(--matter-hover);
   color: var(--matter-text);
+}
+.jira-description-add:disabled {
+  background: transparent;
+  color: var(--matter-text-faint);
+  cursor: default;
 }
 .jira-description-add:focus-visible {
   outline: none;

@@ -144,11 +144,26 @@ const CommentsAnswer = Schema.Struct({
 });
 
 export const makePages = (session: Session, snapshot: Snapshot) => {
-  /** The issue's page: the issue with every field, then its children. */
+  /** The issue's page: the issue with every field and its children, asked
+   * for together. The issue's own failure is the one told. */
   const read = (key: string) =>
     Effect.gen(function* () {
       const connection = yield* session.connection;
-      const raw = yield* session.ask(requests.issue(key, ["*all"], "names,transitions"));
+      const [raw, childrenRead] = yield* Effect.all(
+        [
+          session.ask(requests.issue(key, ["*all"], "names,transitions")),
+          Effect.exit(
+            session.ask(
+              requests.search({
+                jql: `parent = ${key} ORDER BY rank`,
+                fields: snapshot.fieldsFor(connection),
+                max: CHILDREN,
+              }),
+            ),
+          ),
+        ],
+        { concurrency: 2 },
+      );
       const decoded = yield* decodeJira(PageIssueAnswer, raw, key);
       const issue = yield* decodeIssue(raw, connection.fields, key);
       yield* snapshot.remember(issue);
@@ -166,18 +181,10 @@ export const makePages = (session: Session, snapshot: Snapshot) => {
       )
         .filter((each) => each.mimeType.startsWith("image/"))
         .map((each) => ({ id: String(each.id), name: each.filename }));
-      const children = yield* decodePage(
-        yield* session.ask(
-          requests.search({
-            jql: `parent = ${key} ORDER BY rank`,
-            fields: snapshot.fieldsFor(connection),
-            max: CHILDREN,
-          }),
-        ),
-        `${key}'s children`,
-      );
+      const children = yield* decodePage(yield* childrenRead, `${key}'s children`);
       const page: IssuePage = {
-        issue: (yield* snapshot.known(key)) ?? issue,
+        // As shown now, at the time of what was read: the list's may be newer.
+        issue: { ...((yield* snapshot.known(key)) ?? issue), updated: issue.updated },
         url: issueUrl(connection.site, key),
         description: fields.description ?? null,
         children: children.issues.flatMap((each) => issueOf(each, connection.fields) ?? []),

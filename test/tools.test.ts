@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { IssueGluon } from "../src/index.ts";
+import type { HttpAnswer } from "../src/jira/http.ts";
 import { issuesService } from "../src/service.ts";
-import { doc, ME, SAM, SITE } from "./fake-jira.ts";
+import { doc, json, ME, SAM, SITE } from "./fake-jira.ts";
 import { connected } from "./support.ts";
 
 const both = { read: true, change: true };
@@ -28,6 +30,68 @@ it.effect("an agent reads an issue as its page shows it, in Markdown, with its c
     expect(text).toContain(`**${SAM.displayName}**`);
     expect(text).toContain("The total is still off by the coupon's tax.");
     expect(recorded.attached).toEqual([gluon("WEB-214")]);
+  }),
+);
+
+it.effect("an issue, its children and its comments are asked for together", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    // None is answered until all three are asked.
+    const all = yield* Deferred.make<void>();
+    let asked = 0;
+    site.before = () =>
+      Effect.suspend(() => {
+        asked += 1;
+        return asked === 3 ? Deferred.succeed(all, undefined) : Deferred.await(all);
+      });
+    const text = yield* quark.agent.call(issuesService.readIssue, { key: "WEB-214" });
+    expect(text).toContain("The total is still off by the coupon's tax.");
+    expect(asked).toBe(3);
+  }),
+);
+
+it.effect("a missing issue is said missing, whatever Jira says first of its children", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    // Jira refuses a search for the children of an issue it doesn't have.
+    site.override = (request) =>
+      request.url.endsWith("/search/jql")
+        ? json(400, { errorMessages: ["No WEB-9999."] })
+        : undefined;
+    const refused = yield* Deferred.make<void>();
+    site.before = (request) =>
+      request.url.endsWith("/search/jql")
+        ? Effect.asVoid(
+            Effect.forkDetach(
+              Effect.andThen(Effect.yieldNow, Deferred.succeed(refused, undefined)),
+            ),
+          )
+        : Deferred.await(refused);
+    const agents = yield* Effect.flip(
+      quark.agent.call(issuesService.readIssue, { key: "WEB-9999" }),
+    );
+    const windows = yield* Effect.flip(quark.call(issuesService.read, { key: "WEB-9999" }));
+    expect([agents._tag, windows._tag]).toEqual(["NO_SUCH_ISSUE", "NO_SUCH_ISSUE"]);
+  }),
+);
+
+it.effect("a page read before a change carries the time of what it read, not the list's", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    const was = site.issue("WEB-221").updated;
+    // The page's answer is the one from before the move, arriving after it.
+    const before = site.answer.bind(site);
+    let held: HttpAnswer | undefined;
+    site.override = (request) => {
+      if (!request.url.includes("/issue/WEB-221?fields=*all")) return undefined;
+      held ??= before(request);
+      return held;
+    };
+    yield* quark.call(issuesService.read, { key: "WEB-221" });
+    yield* quark.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "In Review" });
+    const page = yield* quark.call(issuesService.read, { key: "WEB-221" });
+    expect(page.issue.status.name).toBe("In Review");
+    expect(page.issue.updated).toBe(was);
   }),
 );
 
