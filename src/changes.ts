@@ -136,10 +136,33 @@ export const makeChanges = (
         Effect.forEach(steps, (step) => end(step.key, step.done), { discard: true }),
       );
 
-    /** Sends `steps` on `as`, ten at a time in the one lane, and reads each
-     * ten again. Their overlays go when they end, however they end (a refusal
-     * puts the issue back; an interrupted send leaves Jira's answer to the
-     * next read). Answers the first refusal, after the rest were tried. */
+    /** Sends `some` of a change on `as`, together, and reads them again;
+     * answers the first refusal. */
+    const sendTogether = (as: Signed, some: readonly Begun[]) =>
+      Effect.gen(function* () {
+        const sent = yield* Effect.forEach(
+          some,
+          (step) => Effect.exit(session.askAs(as, step.request)),
+          { concurrency: TOGETHER },
+        );
+        let refused: AskFailure | undefined;
+        for (const each of sent) if (each._tag === "Failure") refused ??= firstFailure(each.cause);
+        const taken = some.flatMap(({ key }, n) => (sent[n]?._tag === "Success" ? [key] : []));
+        // A site connected since has issues of its own: leave them be.
+        const current = yield* Effect.option(session.signed);
+        if (current._tag === "None" || current.value.cloudId !== as.cloudId) return refused;
+        if (taken.length === 0) return refused;
+        yield* snapshot.reread(taken).pipe(Effect.ignore);
+        yield* states.look(taken);
+        return refused;
+      });
+
+    /** Sends `steps` on `as`, ten at a time, and reads each ten again. It has
+     * the one lane until the last of them, so a later change to any of its
+     * issues is sent after it. Their overlays go when they end, however they
+     * end (a refusal puts the issue back; an interrupted send leaves Jira's
+     * answer to the next read). Answers the first refusal, after the rest
+     * were tried. */
     const send = (as: Signed, steps: readonly Begun[]) =>
       Effect.suspend(() => {
         let left = steps;
@@ -148,33 +171,12 @@ export const makeChanges = (
           while (left.length > 0) {
             const some = left.slice(0, TOGETHER);
             left = left.slice(TOGETHER);
-            yield* Effect.exit(
-              lane
-                .withPermit(
-                  Effect.gen(function* () {
-                    const sent = yield* Effect.forEach(
-                      some,
-                      (step) => Effect.exit(session.askAs(as, step.request)),
-                      { concurrency: TOGETHER },
-                    );
-                    for (const each of sent)
-                      if (each._tag === "Failure") refused ??= firstFailure(each.cause);
-                    const taken = some.flatMap(({ key }, n) =>
-                      sent[n]?._tag === "Success" ? [key] : [],
-                    );
-                    // A site connected since has issues of its own: leave them be.
-                    const current = yield* Effect.option(session.signed);
-                    if (current._tag === "None" || current.value.cloudId !== as.cloudId) return;
-                    if (taken.length === 0) return;
-                    yield* snapshot.reread(taken).pipe(Effect.ignore);
-                    yield* states.look(taken);
-                  }),
-                )
-                .pipe(Effect.ensuring(ended(some))),
-            );
+            const refusal = yield* sendTogether(as, some).pipe(Effect.ensuring(ended(some)));
+            refused ??= refusal;
           }
           return refused;
         }).pipe(
+          lane.withPermit,
           // Steps not reached when interrupted show nothing either.
           Effect.ensuring(Effect.suspend(() => ended(left))),
         );

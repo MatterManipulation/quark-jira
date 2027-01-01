@@ -86,9 +86,10 @@ export interface Ask {
 const q = (value: string) => encodeURIComponent(value);
 
 /** How many times more a request is asked when Jira says to slow down, and
- * the longest wait it may ask for, in seconds: an agent's call has thirty. */
+ * the longest wait it may ask for, in seconds: an agent's call has thirty,
+ * for three requests in turn. */
 const AGAIN = 2;
-const LONGEST_WAIT = 5;
+const LONGEST_WAIT = 3;
 
 /** Sends a request, up to `again` times more after a 429, each once the
  * `Retry-After` it gives has passed. */
@@ -96,8 +97,10 @@ const patiently = (send: Effect.Effect<HttpAnswer, NoAnswer>, again: number) =>
   Effect.gen(function* () {
     for (let left = again; ; left--) {
       const answer = yield* send;
-      const wait = Number(answer.headers["retry-after"] ?? Number.NaN);
-      if (answer.status !== 429 || left === 0 || !(wait <= LONGEST_WAIT)) return answer;
+      // An empty one gives no wait, as a negative one doesn't.
+      const wait = Number(answer.headers["retry-after"] || Number.NaN);
+      if (answer.status !== 429 || left === 0 || !(wait >= 0 && wait <= LONGEST_WAIT))
+        return answer;
       yield* Effect.sleep(`${wait} seconds`);
     }
   });

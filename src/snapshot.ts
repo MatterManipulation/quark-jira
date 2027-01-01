@@ -148,8 +148,15 @@ export const makeSnapshot = (
         return true;
       }).pipe(Effect.uninterruptible),
     );
-    /** Shows the list as it is now; where nothing changed, nobody is told. */
-    const publish = Effect.flatMap(send, (sent) => (sent ? tell(shown) : Effect.void));
+    /** Shows the list as it is now, after changes to `keys`. Where it shows
+     * nothing new nobody is told, unless one of them is beyond the list: it
+     * may be held all the same. */
+    const publish = (keys: readonly string[]) =>
+      Effect.gen(function* () {
+        const sent = yield* send;
+        const listed = yield* Ref.get(base);
+        if (sent || keys.some((key) => !listed.has(key))) yield* tell(shown);
+      });
 
     const fieldsFor = (connection: Connection) => [
       ...LIST_FIELDS,
@@ -258,7 +265,7 @@ export const makeSnapshot = (
           key,
         );
         yield* keep([issue], add);
-        yield* publish;
+        yield* publish([key]);
         return issue;
       });
 
@@ -300,7 +307,7 @@ export const makeSnapshot = (
             next.set(each.key, { ...next.get(each.key), ...each.pending });
           return next;
         }),
-        publish,
+        publish(changes.map(({ key }) => key)),
       );
 
     /** Takes back the fields each change set, where a later change hasn't set
@@ -322,10 +329,10 @@ export const makeSnapshot = (
           }
           return next;
         }),
-        publish,
+        publish(changes.map(({ key }) => key)),
       );
 
-    const remember = (issue: Issue) => Effect.andThen(keep([issue]), publish);
+    const remember = (issue: Issue) => Effect.andThen(keep([issue]), publish([issue.key]));
 
     const clear = Effect.gen(function* () {
       yield* Ref.set(base, new Map());
@@ -336,7 +343,8 @@ export const makeSnapshot = (
           for (const key of Object.keys(draft)) delete draft[key];
         })
         .pipe(Effect.orDie);
-      yield* publish;
+      yield* send;
+      yield* tell(shown);
     });
 
     return {

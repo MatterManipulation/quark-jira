@@ -8,6 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import type { HttpRequest } from "../src/jira/http.ts";
 import { Http } from "../src/jira/http.ts";
@@ -337,6 +338,127 @@ it.effect(
       ).toMatchObject({ _tag: "JIRA_LIMITED" });
       expect(asked).toBe(2);
     }),
+);
+
+it.effect("a held issue outside the list is told as it changes, settles and is edited", () =>
+  Effect.gen(function* () {
+    const key = "WEB-250";
+    const site = new FakeJira(siteAt(START), START);
+    site.issue(key).watchers = [];
+    const { quark: run, recorded } = yield* connected({
+      site,
+      permissions: { read: true, change: true },
+    });
+    yield* run.agent.call(issuesService.readIssue, { key });
+    const listed = yield* run.read(issuesService.issues);
+    expect(listed.some((each) => each.key === key)).toBe(false);
+    /** How often what's held was told while `act` ran. */
+    const toldBy = <A, E, R>(act: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        const before = recorded.told;
+        yield* act;
+        return recorded.told - before;
+      });
+    // Once as it shows, once as it settles.
+    expect(yield* toldBy(run.agent.call(issuesService.moveIssue, { key, to: "In Progress" }))).toBe(
+      2,
+    );
+    expect(yield* toldBy(run.agent.call(issuesService.assignIssue, { key, to: "nobody" }))).toBe(2);
+    expect(
+      yield* toldBy(run.agent.call(issuesService.editIssue, { key, title: "Rotate the keys" })),
+    ).toBe(1);
+    expect(site.issue(key)).toMatchObject({ status: "In Progress", assignee: null });
+  }),
+);
+
+it.effect("a later change to an issue waits for the whole of the one before it", () =>
+  Effect.gen(function* () {
+    const { site, keys } = many(12);
+    const { quark: run } = yield* connected({ site });
+    const gate = yield* Deferred.make<void>();
+    site.before = () => Deferred.await(gate);
+    yield* run.call(issuesService.assign, { keys, to: "nobody" });
+    // MANY-12 is in the second ten of the change before.
+    yield* run.call(issuesService.assign, { keys: ["MANY-12"], to: "me" });
+    yield* Deferred.succeed(gate, undefined);
+    yield* run.until(
+      issuesService.issues,
+      () => asks(site, "/assignee").length === 13 && asks(site, "/bulkfetch").length === 3,
+    );
+    expect(asks(site, "/assignee").at(-1)?.path).toBe("/rest/api/3/issue/MANY-12/assignee");
+    expect(site.issue("MANY-12").assignee).toBe(ME.accountId);
+  }),
+);
+
+/** Has the site put off each request `slows` names twice, for `seconds`, and
+ * moves the clock on by that each time it has: nothing else does, so what the
+ * quark writes to disk meanwhile takes no time. Answers how often each was
+ * asked. */
+const slowing = (site: FakeJira, slows: RegExp, seconds: number) =>
+  Effect.gen(function* () {
+    const asked = new Map<string, number>();
+    const putOff = yield* Queue.unbounded<void>();
+    site.override = ({ url }) => {
+      if (!slows.test(url)) return undefined;
+      const times = (asked.get(url) ?? 0) + 1;
+      asked.set(url, times);
+      if (times % 3 === 0) return undefined;
+      Queue.offerUnsafe(putOff, undefined);
+      return limited(seconds);
+    };
+    yield* Effect.forkChild(
+      Effect.forever(
+        Effect.gen(function* () {
+          yield* Queue.take(putOff);
+          // The quark takes the answer, and waits.
+          for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+          yield* advance(site, seconds * 1000);
+        }),
+      ),
+    );
+    return asked;
+  });
+
+it.effect("Undo of many takes all of them back though Jira slows each ten down", () =>
+  Effect.gen(function* () {
+    const { site, keys } = many(40);
+    const { quark: run } = yield* connected({ site });
+    yield* run.call(issuesService.assign, { keys, to: "nobody" });
+    yield* run.until(issuesService.issues, () => asks(site, "/bulkfetch").length === 4);
+    const line = yield* run.read(issuesService.change);
+    if (line?._tag !== "changed") throw new Error("A change line");
+    // The first of each ten, and each read again: 48 seconds of waits.
+    yield* slowing(site, /MANY-\d*1\/assignee$|bulkfetch$/, 3);
+    yield* run.call(issuesService.undo, { id: line.id });
+    expect(keys.filter((key) => site.issue(key).assignee !== ME.accountId)).toEqual([]);
+    expect(yield* run.read(issuesService.change)).toBeNull();
+  }),
+);
+
+it.effect("an agent's call of three requests, each put off as long as may be, ends in time", () =>
+  Effect.gen(function* () {
+    const { quark: run, site } = yield* connected({ permissions: { read: true, change: true } });
+    const asked = yield* slowing(site, /./, 3);
+    expect(yield* run.agent.call(issuesService.readIssue, { key: "WEB-221" })).toContain("WEB-221");
+    expect([...asked.values()]).toEqual([3, 3, 3]);
+    // Longer than that, or no wait at all, is not waited for.
+    for (const wait of ["4", "", "-1"]) {
+      let sent = 0;
+      site.override = () => {
+        sent++;
+        return { ...limited(0), headers: { "retry-after": wait } };
+      };
+      const refused = yield* Effect.forkChild(
+        Effect.flip(run.call(issuesService.retitle, { key: "WEB-221", title: "Cache the prices" })),
+      );
+      for (let at = 0; at < 3; at++) {
+        for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+        yield* advance(site, 4000);
+      }
+      expect(yield* Fiber.join(refused)).toMatchObject({ _tag: "JIRA_LIMITED" });
+      expect([wait, sent]).toEqual([wait, 1]);
+    }
+  }),
 );
 
 it.effect(
