@@ -339,9 +339,11 @@ export function List({
         ) : searching !== "" ? (
           found.length === 0 ? (
             <ListState>
-              {typedKey === null
-                ? "No issue of yours has those words."
-                : `Enter opens ${typedKey}.`}
+              {typedKey !== null
+                ? `Enter opens ${typedKey}.`
+                : isCut
+                  ? "None of those changed last has those words."
+                  : "No issue of yours has those words."}
             </ListState>
           ) : (
             <Section title="Found">{found.map((issue) => row(issue, "found"))}</Section>
@@ -395,7 +397,9 @@ export function List({
             </div>
           </>
         )}
-        {loaded && isCut && <p className="jira-cut">Only those changed last. Jira has more.</p>}
+        {loaded && isCut && typedKey === null && (searching === "" || found.length > 0) && (
+          <p className="jira-cut">Only those changed last. Jira has more.</p>
+        )}
       </section>
       {/* What changed, and what Jira refused, take their own room at the
           foot: the list above gives up height at its bottom, so the rows

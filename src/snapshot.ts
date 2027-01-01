@@ -174,7 +174,11 @@ export const makeSnapshot = (
         [search(connection, YOURS_JQL), search(connection, WATCHING_JQL)],
         { concurrency: 2 },
       );
-      const issues = [...yours.issues, ...watching.issues];
+      // One that changed hands between the two is in both: the newer wins.
+      const held = new Map<string, Issue>();
+      for (const issue of [...yours.issues, ...watching.issues])
+        held.set(issue.key, newer(held.get(issue.key), issue));
+      const issues = [...held.values()];
       const before = yield* Ref.get(base);
       const mine = issues.filter(
         (issue) =>

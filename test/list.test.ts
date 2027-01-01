@@ -84,7 +84,9 @@ it.effect("however many you watch, none of yours is left out for them", () =>
     expect(yours.note).toBeUndefined();
     const found = yield* run.agent.call(issuesService.findIssues, { words: "old cart" });
     expect(found.issues.map(({ key }) => key)).toEqual(["WEB-180"]);
-    expect(found.note).toContain("jql");
+    expect(found.note).toBe(
+      "Only the 400 changed last of the issues the person watches were looked through; find others with jql.",
+    );
   }),
 );
 
@@ -98,9 +100,64 @@ it.effect("more of yours than the list holds is said where an agent's pages of i
     expect(first.note).toBeUndefined();
     const last = yield* run.agent.call(issuesService.findIssues, { next: String(MOST - 10) });
     expect(last.next).toBeUndefined();
-    expect(last.note).toContain("jql");
+    expect(last.note).toBe(
+      "Only the 400 changed last of the person's issues were looked through; find others with jql.",
+    );
   }),
 );
+
+it.effect("what a site's list was cut by goes with its connection", () =>
+  Effect.gen(function* () {
+    const site = new FakeJira(siteAt(START), START);
+    site.issues.push(...copies(site, "WEB-221", MOST, START));
+    site.issues.push(...copies(site, "WEB-250", MOST + 1, START));
+    const { quark: run } = yield* connected({ site, permissions: { read: true } });
+    const both = { yours: true, watching: true };
+    expect(yield* run.read(issuesService.cut)).toEqual(both);
+    const found = yield* run.agent.call(issuesService.findIssues, { words: "old cart" });
+    expect(found.note).toContain("the person's issues and of the issues the person watches were");
+    const gate = yield* Deferred.make<void>();
+    site.before = (request) =>
+      request.url.endsWith("/search/jql") ? Deferred.await(gate) : Effect.void;
+    yield* run.call(issuesService.connect, { site: SITE, email: EMAIL });
+    expect(yield* run.read(issuesService.cut)).toEqual({ yours: false, watching: false });
+    yield* Deferred.succeed(gate, undefined);
+    yield* run.until(issuesService.cut, (each) => each.yours);
+    yield* run.call(issuesService.disconnect);
+    expect(yield* run.read(issuesService.cut)).toEqual({ yours: false, watching: false });
+  }),
+);
+
+for (const [to, first] of [
+  [ME, WATCHING_JQL],
+  [SAM, YOURS_JQL],
+] as const)
+  it.effect(`an issue that becomes ${to.displayName}'s between the two searches is theirs`, () =>
+    Effect.gen(function* () {
+      const key = to === ME ? "WEB-250" : "WEB-230";
+      const site = new FakeJira(siteAt(START), START);
+      site.issue(key).watchers = [ME.accountId];
+      const { quark: run } = yield* connected({ site });
+      yield* advance(site, MINUTE);
+      const answered = yield* Deferred.make<void>();
+      const asks = (request: { body?: string }, jql: string) =>
+        request.body?.includes(JSON.stringify(jql)) === true;
+      site.before = (request) =>
+        asks(request, first === YOURS_JQL ? WATCHING_JQL : YOURS_JQL)
+          ? Deferred.await(answered)
+          : Effect.void;
+      site.override = (request) => {
+        if (!asks(request, first)) return undefined;
+        const answer = site.answer(request);
+        Object.assign(site.issue(key), { assignee: to.accountId, updated: site.time });
+        Deferred.doneUnsafe(answered, Effect.void);
+        return answer;
+      };
+      yield* run.call(issuesService.refresh);
+      const issues = yield* run.read(issuesService.issues);
+      expect(issues.find((each) => each.key === key)?.assignee?.name).toBe(to.displayName);
+    }),
+  );
 
 it.effect("a quiet hour on screen is two searches every two minutes and nothing more", () =>
   Effect.gen(function* () {

@@ -109,6 +109,19 @@ const press = (element: Element | null | undefined) => {
   element.click();
 };
 
+/** The list's search field, and typing in it. */
+const searchOf = (container: HTMLElement) => {
+  const field = container.querySelector<HTMLInputElement>('input[aria-label="Search issues"]');
+  if (field === null) throw new Error("A search field");
+  const type = async (text: string) =>
+    act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  return { field, type };
+};
+
 test("the list shows what needs you, what is under way and what is up next; the rest is folded", async () => {
   const opened: string[] = [];
   const { container } = await draw(
@@ -258,14 +271,7 @@ test("search finds by words and opens an issue by its key", async () => {
       showWatching={() => {}}
     />,
   );
-  const field = container.querySelector<HTMLInputElement>('input[aria-label="Search issues"]');
-  if (field === null) throw new Error("A search field");
-  const type = async (text: string) =>
-    act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(field, text);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+  const { field, type } = searchOf(container);
   await type("platform");
   expect(rowsUnder(container, "Found")).toEqual(["WEB-214", "WEB-221", "WEB-230", "WEB-231"]);
   await type("ops-99");
@@ -337,6 +343,15 @@ test("a list Jira has more for says so, yours and Watching each for itself", asy
     "Only those changed last. Jira has more.",
   );
   expect(watching.container.querySelector(".jira-cut")).toBeNull();
+  // A search says it once: under what it found, or as why it found nothing.
+  const said = () => yours.container.querySelector(".jira-list")?.textContent;
+  const { type } = searchOf(yours.container);
+  await type("platform");
+  expect(said()).toContain("Only those changed last. Jira has more.");
+  await type("nothing like it");
+  expect(said()).toBe("None of those changed last has those words.");
+  await type("ops-99");
+  expect(said()).toBe("Enter opens OPS-99.");
 });
 
 test("a description draws every node kind Jira documents, its attached picture read through the quark", async () => {
