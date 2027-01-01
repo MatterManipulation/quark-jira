@@ -23,16 +23,20 @@ import type { Session } from "./session.ts";
 
 /** The list's pace: a check this long after the last ended. */
 export const PACE = "2 minutes";
-/** The most issues the snapshot holds, and a page of them. */
+/** The most issues the snapshot holds of yours, and the most of those you
+ * watch; and a page of either. */
 export const MOST = 400;
 const PAGE = 100;
 /** The most issues one read of what asked for you covers. */
 const ACTIVITY_PAGE = 50;
 
-/** Yours (open, or done in the last day), and those you watch or reported
- * that are still open, the last changed first. */
-export const SNAPSHOT_JQL =
-  "(assignee = currentUser() AND (statusCategory != Done OR statusCategoryChangedDate >= -1d)) OR ((watcher = currentUser() OR reporter = currentUser()) AND statusCategory != Done) ORDER BY updated DESC";
+/** Yours (open, or done in the last day), the last changed first. */
+export const YOURS_JQL =
+  "assignee = currentUser() AND (statusCategory != Done OR statusCategoryChangedDate >= -1d) ORDER BY updated DESC";
+/** Those you watch or reported that aren't yours and are still open, the last
+ * changed first. Asked apart, they take no place of yours. */
+export const WATCHING_JQL =
+  "(watcher = currentUser() OR reporter = currentUser()) AND (assignee != currentUser() OR assignee is EMPTY) AND statusCategory != Done ORDER BY updated DESC";
 
 /** What a publish tells: Matter's search and the held issues. */
 export type Told = Palette | GluonChanges;
@@ -194,27 +198,43 @@ export const makeSnapshot = (
         { discard: true },
       );
 
-    /** One check: the search, a page at a time to `MOST`. */
+    /** What `jql` finds, a page at a time to `MOST`, and whether that cut it. */
+    const search = (connection: Connection, jql: string) =>
+      Effect.gen(function* () {
+        const issues: Issue[] = [];
+        let next: string | undefined;
+        do {
+          const answer = yield* decodePage(
+            yield* session.ask(
+              requests.search({
+                jql,
+                fields: fieldsFor(connection),
+                expand: "transitions",
+                max: PAGE,
+                next,
+              }),
+            ),
+            "your issues",
+          );
+          issues.push(...answer.issues.flatMap((raw) => issueOf(raw, connection.fields) ?? []));
+          next = answer.nextPageToken ?? undefined;
+        } while (next !== undefined && issues.length < MOST);
+        return { issues, cut: next !== undefined };
+      });
+
+    /** One check: yours and those you watch, yours first. Answers which of
+     * them `MOST` cut. */
     const check = Effect.gen(function* () {
       const connection = yield* session.connection;
-      const issues: Issue[] = [];
-      let next: string | undefined;
-      do {
-        const answer = yield* decodePage(
-          yield* session.ask(
-            requests.search({
-              jql: SNAPSHOT_JQL,
-              fields: fieldsFor(connection),
-              expand: "transitions",
-              max: PAGE,
-              next,
-            }),
-          ),
-          "your issues",
-        );
-        issues.push(...answer.issues.flatMap((raw) => issueOf(raw, connection.fields) ?? []));
-        next = answer.nextPageToken ?? undefined;
-      } while (next !== undefined && issues.length < MOST);
+      const [yours, watching] = yield* Effect.all(
+        [search(connection, YOURS_JQL), search(connection, WATCHING_JQL)],
+        { concurrency: 2 },
+      );
+      // One that changed hands between the two is in both: the newer wins.
+      const held = new Map<string, Issue>();
+      for (const issue of [...yours.issues, ...watching.issues])
+        held.set(issue.key, newer(held.get(issue.key), issue));
+      const issues = [...held.values()];
       const before = yield* Ref.get(base);
       const mine = issues.filter(
         (issue) =>
@@ -235,7 +255,7 @@ export const makeSnapshot = (
       // Told whether or not an issue changed: what needs you also changes as
       // you look at one, and as what asked for you is read.
       yield* tell(shown);
-      return issues.length;
+      return { yours: yours.cut, watching: watching.cut };
     });
 
     /** Keeps freshly read issues where the snapshot holds them (or, with

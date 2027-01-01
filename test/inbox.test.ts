@@ -185,6 +185,15 @@ describe("search and snooze", () => {
     expect(keys(matching(issues, "web-2"))).toEqual(["WEB-2"]);
   });
 
+  it("finds the last changed first, whoever's it is", () => {
+    const issues = [
+      issue("WEB-1", { updated: 1 }),
+      issue("WEB-2", { updated: 3, assignee: null }),
+      issue("WEB-3", { updated: 2 }),
+    ];
+    expect(keys(matching(issues, "web"))).toEqual(["WEB-2", "WEB-3", "WEB-1"]);
+  });
+
   it("offers three hours, tomorrow at nine and next Monday at nine", () => {
     const monday = new Date(2026, 10, 16, 10).getTime();
     const [hours, tomorrow, week] = snoozeChoices(monday);
