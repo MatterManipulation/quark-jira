@@ -28,6 +28,7 @@ import { OpenOutside } from "../OpenOutside.tsx";
 import { StatusMark } from "../StatusMark.tsx";
 import { Adf, type Drawing } from "./Adf.tsx";
 import { Comments } from "./Comments.tsx";
+import { answerOf, useKept } from "./kept.ts";
 import "./page.css";
 
 /** The title, as a heading a press makes a field: Enter keeps, Escape puts back. */
@@ -152,10 +153,13 @@ function Description({
   page,
   drawing,
   client,
+  fresh,
 }: {
   page: Page;
   drawing: Drawing;
   client: QuarkClient;
+  /** The page is as Jira last answered: from an older copy, nothing is edited. */
+  fresh: boolean;
 }) {
   const doc = adfOf(page.description);
   const save = useCall(issuesService.setDescription);
@@ -200,7 +204,12 @@ function Description({
     );
   if (doc === null)
     return (
-      <button type="button" className="jira-description-add" onClick={() => setDraft("")}>
+      <button
+        type="button"
+        className="jira-description-add"
+        disabled={!fresh}
+        onClick={() => setDraft("")}
+      >
         Add a description
       </button>
     );
@@ -220,6 +229,7 @@ function Description({
           className="jira-description-edit-press"
           icon={<Icon name="pencil" />}
           aria-label={editable ? "Edit description" : "Edit in Jira"}
+          disabled={editable && !fresh}
           onClick={() =>
             editable ? setDraft(toMarkdown(doc)) : void client.openExternal(page.url)
           }
@@ -316,29 +326,32 @@ export function IssuePage({
   const read = useRead(issuesService.read, { key: issueKey });
   const openKeys = useCommandKeys(commands.openInJira);
   const [foot, setFoot] = useState<HTMLElement | null>(null);
+  // Asked for with the issue; drawn by Comments.
+  useRead(issuesService.comments, { key: issueKey });
   const { again } = read;
-  // Read again when the list sees the issue changed.
-  const updated = live?.updated;
+  const last = useKept(read, `${issueKey} page`);
+  // Read again when the list sees the issue changed since it was read.
+  const readAt = answerOf(read)?.issue.updated;
+  const updated =
+    live !== undefined && readAt !== undefined && live.updated > readAt ? live.updated : undefined;
   useEffect(() => {
     if (updated !== undefined) again();
   }, [updated, again]);
-  const last =
-    read.kind === "ready"
-      ? read.value
-      : read.kind === "loading" || read.kind === "failed"
-        ? read.last
-        : undefined;
   const site = connection.connected?.site ?? "";
   const me = connection.connected?.me.accountId ?? "";
-  if (last === undefined) {
-    if (read.kind === "failed") return <ListState tone="danger">{read.problem.message}</ListState>;
-    return <ListState tone="loading">Opening {issueKey}…</ListState>;
-  }
-  const issue = live ?? last.issue;
+  const waiting =
+    read.kind === "failed" ? (
+      <ListState tone="danger">{read.problem.message}</ListState>
+    ) : (
+      <ListState tone="loading">Opening {issueKey}…</ListState>
+    );
+  // The list's issue draws the head at once; one it doesn't hold waits whole.
+  const issue = live ?? last?.issue;
+  if (issue === undefined) return waiting;
   const url = issueUrl(site, issue.key);
   const drawing: Drawing = {
     issue: issue.key,
-    images: last.images,
+    images: last?.images ?? [],
     openLink: (href) => void client.openExternal(href),
   };
   return (
@@ -367,21 +380,32 @@ export function IssuePage({
         </header>
       )}
       <Facts issue={issue} me={me} open={open} />
-      {read.kind === "failed" && <ProblemNotice problem={read.problem} />}
+      {read.kind === "failed" && last && <ProblemNotice problem={read.problem} />}
       <div className="jira-page-body">
-        <Description page={last} drawing={drawing} client={client} />
-        <Related
-          title={issue.type === "Epic" ? "Issues in this epic" : "Subtasks"}
-          rows={last.children.map((child) => ({
-            key: child.key,
-            title: child.title,
-            status: child.status,
-          }))}
-          open={open}
-        />
-        <Related title="Linked issues" rows={last.links} open={open} />
-        <MoreFields fields={last.more} />
-        <Comments issueKey={issue.key} drawing={drawing} updated={updated} foot={foot} />
+        {last === undefined ? (
+          waiting
+        ) : (
+          <>
+            <Description
+              page={last}
+              drawing={drawing}
+              client={client}
+              fresh={read.kind === "ready"}
+            />
+            <Related
+              title={issue.type === "Epic" ? "Issues in this epic" : "Subtasks"}
+              rows={last.children.map((child) => ({
+                key: child.key,
+                title: child.title,
+                status: child.status,
+              }))}
+              open={open}
+            />
+            <Related title="Linked issues" rows={last.links} open={open} />
+            <MoreFields fields={last.more} />
+            <Comments issueKey={issue.key} drawing={drawing} updated={updated} foot={foot} />
+          </>
+        )}
       </div>
       <footer ref={setFoot} className="jira-page-foot" />
     </article>

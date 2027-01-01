@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { adfOf } from "../../src/adf/adf.ts";
 import { type CommentsPage, issuesService } from "../../src/service.ts";
 import { Adf, type Drawing } from "./Adf.tsx";
+import { useKept } from "./kept.ts";
 
 type Shown = (typeof CommentsPage.Type)["comments"][number];
 
@@ -36,7 +37,7 @@ export function Comments({
   drawing: Drawing;
   /** The page's foot, where the box to answer sits under what scrolls. */
   foot: HTMLElement | null;
-  /** When the list saw the issue change: the comments are read again. */
+  /** When the list saw the issue change since it was read: the comments are read again. */
   updated: number | undefined;
 }) {
   const now = useNow();
@@ -54,9 +55,10 @@ export function Comments({
     setEarlier([]);
     setDraft("");
   }, [issueKey]);
-  const page =
-    latest.kind === "ready" ? latest.value : latest.kind === "idle" ? undefined : latest.last;
-  const shown = [...earlier, ...(page?.comments ?? [])];
+  const page = useKept(latest, `${issueKey} comments`);
+  const last = page?.comments ?? [];
+  // Earlier ones asked for while a kept copy shows can reach into the latest.
+  const shown = [...earlier.filter(({ id }) => last.every((each) => each.id !== id)), ...last];
   const before = page === undefined ? 0 : Math.max(0, page.earlier - earlier.length);
   const sendIt = async () => {
     const markdown = draft.trim();
