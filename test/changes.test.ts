@@ -15,7 +15,7 @@ import { Http } from "../src/jira/http.ts";
 import type { Issue } from "../src/model.ts";
 import { issuesService } from "../src/service.ts";
 import { makeSnapshot, newer } from "../src/snapshot.ts";
-import { EMAIL, FakeJira, LEO, limited, ME, SITE, siteAt } from "./fake-jira.ts";
+import { EMAIL, FakeJira, limited, ME, SITE, siteAt } from "./fake-jira.ts";
 import { advance, attaching, connected, recording, START, typesToken } from "./support.ts";
 
 const MINUTE = 60 * 1000;
@@ -561,7 +561,8 @@ it.effect(
       // The other one still on its way isn't sent again.
       yield* snapshot.settle([{ key: "WEB-221", pending: nobody }]);
       yield* snapshot.settle([{ key: "WEB-221", pending: nobody }]);
-      site.issue("WEB-231").assignee = LEO.accountId;
+      // Its title changed, though not when Jira says it last changed.
+      site.issue("WEB-231").summary = "Another title";
       yield* snapshot.check;
       expect(sent.slice(1)).toEqual([
         { ...place("WEB-221"), ...place("WEB-230") },
