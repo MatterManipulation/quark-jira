@@ -394,6 +394,7 @@ export default defineQuark({
               requests.search({
                 jql: input.jql,
                 fields: snapshot.fieldsFor(connected),
+                expand: "transitions",
                 max: FIND_PAGE,
                 next: input.next,
               }),

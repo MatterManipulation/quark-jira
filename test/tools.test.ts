@@ -102,6 +102,18 @@ it.effect("JQL runs on the site as written, a page of 25 at a time", () =>
   }),
 );
 
+it.effect("an issue a JQL search finds keeps its moves, in the list and for the agent", () =>
+  Effect.gen(function* () {
+    const { quark } = yield* connected({ permissions: both });
+    yield* quark.agent.call(issuesService.findIssues, { jql: "key in (WEB-221)" });
+    const listed = (yield* quark.read(issuesService.issues)).find(({ key }) => key === "WEB-221");
+    expect(listed?.moves.map(({ to }) => to.name)).toEqual(["In Review", "Done", "To Do"]);
+    expect(
+      yield* quark.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "In Review" }),
+    ).toBe("Moved WEB-221 to In Review.");
+  }),
+);
+
 it.effect(
   "an agent's changes wait for Jira, answer in a line naming the issue, and attach it",
   () =>
