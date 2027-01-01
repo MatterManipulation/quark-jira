@@ -1,12 +1,14 @@
 // One snapshot of your issues, which the list, the gluons and the tools all
 // read: refreshed by one search on the quark's pace while something of it
 // is on screen (or when an agent asks and it is older than the pace), and
-// an issue at a time after a change to it. What asks for you on an issue
+// the issues of a change read again after it. What asks for you on an issue
 // (comments, mentions, assignments) is read only for issues that changed.
+import { isDeepStrictEqual } from "node:util";
 import type { StateWriteFailed } from "@matter/sdk";
 import type { GluonChanges, Palette } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import { requests } from "./jira/api.ts";
 import {
   activityOf,
@@ -41,6 +43,20 @@ export interface Pending {
   readonly assignee?: Person | null;
 }
 
+/** A change of yours to one issue. */
+export interface Changing {
+  readonly key: string;
+  readonly pending: Pending;
+}
+
+/** An issue as published: as Jira last said it, the change on its way, and
+ * the two drawn together. */
+interface Drawn {
+  readonly issue: Issue;
+  readonly change: Pending | undefined;
+  readonly shown: Issue;
+}
+
 /** The issue with its pending change drawn on it. */
 export const withPending = (issue: Issue, pending: Pending | undefined, now: number): Issue => {
   if (pending === undefined) return issue;
@@ -56,9 +72,12 @@ export const withPending = (issue: Issue, pending: Pending | undefined, now: num
 };
 
 /** The newer of two reads of one issue, by when Jira says it last changed;
- * the later read where they agree. */
+ * the later read where they agree, and the earlier itself where both say the
+ * same. */
 export const newer = (before: Issue | undefined, after: Issue): Issue =>
-  before !== undefined && before.updated > after.updated ? before : after;
+  before !== undefined && (before.updated > after.updated || isDeepStrictEqual(before, after))
+    ? before
+    : after;
 
 /** The keys of `next` that are new or changed since `before`. */
 export const changedKeys = (before: ReadonlyMap<string, Issue>, next: readonly Issue[]) =>
@@ -67,6 +86,7 @@ export const changedKeys = (before: ReadonlyMap<string, Issue>, next: readonly I
 export interface SnapshotStates {
   readonly issues: {
     readonly set: (value: readonly Issue[]) => Effect.Effect<void, StateWriteFailed>;
+    readonly change: (draft: (value: Issue[]) => void) => Effect.Effect<void, StateWriteFailed>;
   };
   readonly activity: {
     readonly change: (
@@ -78,8 +98,8 @@ export interface SnapshotStates {
 export const makeSnapshot = (
   session: Session,
   states: SnapshotStates,
-  /** Told after each publish: gluons, the palette. */
-  published: (issues: readonly Issue[]) => Effect.Effect<void, never, Told>,
+  /** Tells the gluons and the palette, from the issues as shown then. */
+  tell: (shown: Effect.Effect<readonly Issue[]>) => Effect.Effect<void, never, Told>,
   now: Effect.Effect<number>,
 ) =>
   Effect.gen(function* () {
@@ -96,11 +116,40 @@ export const makeSnapshot = (
       );
     });
 
-    const publish = Effect.gen(function* () {
-      const issues = yield* shown;
-      yield* states.issues.set(issues).pipe(Effect.orDie);
-      yield* published(issues);
-    });
+    /** The list as last published. Publishes go one at a time, each sending
+     * only the issues that differ from it. */
+    const last = yield* Ref.make<readonly Drawn[]>([]);
+    const sending = yield* Semaphore.make(1);
+    const send = sending.withPermit(
+      Effect.gen(function* () {
+        const was = yield* Ref.get(last);
+        const at = yield* now;
+        const changes = yield* Ref.get(pending);
+        const before = new Map(was.map((each) => [each.issue.key, each]));
+        const next = [...(yield* Ref.get(base)).values()].map((issue): Drawn => {
+          const held = before.get(issue.key);
+          const change = changes.get(issue.key);
+          return held?.issue === issue && held.change === change
+            ? held
+            : { issue, change, shown: withPending(issue, change, at) };
+        });
+        const inPlace =
+          next.length === was.length &&
+          next.every((each, n) => each.issue.key === was[n]?.issue.key);
+        if (inPlace && next.every((each, n) => each === was[n])) return false;
+        yield* (
+          inPlace
+            ? states.issues.change((draft) => {
+                for (const [n, each] of next.entries()) if (each !== was[n]) draft[n] = each.shown;
+              })
+            : states.issues.set(next.map((each) => each.shown))
+        ).pipe(Effect.orDie);
+        yield* Ref.set(last, next);
+        return true;
+      }).pipe(Effect.uninterruptible),
+    );
+    /** Shows the list as it is now; where nothing changed, nobody is told. */
+    const publish = Effect.flatMap(send, (sent) => (sent ? tell(shown) : Effect.void));
 
     const fieldsFor = (connection: Connection) => [
       ...LIST_FIELDS,
@@ -175,25 +224,31 @@ export const makeSnapshot = (
         connection,
         mine.filter((issue) => changed.has(issue.key)).map(({ key }) => key),
       );
-      yield* publish;
+      yield* send;
+      // Told whether or not an issue changed: what needs you also changes as
+      // you look at one, and as what asked for you is read.
+      yield* tell(shown);
       return issues.length;
     });
 
-    /** Keeps a freshly read issue where the snapshot holds it (or, with
+    /** Keeps freshly read issues where the snapshot holds them (or, with
      * `add`, where it doesn't yet: one just made), unless the snapshot's is
-     * newer; and as the last read of it beyond the snapshot. */
-    const offer = (issue: Issue, add = false) =>
-      Effect.gen(function* () {
-        const was = yield* Ref.get(base);
-        yield* Ref.update(read, (each) => new Map(each).set(issue.key, issue));
-        if (!add && !was.has(issue.key)) return;
-        const kept = newer(was.get(issue.key), issue);
-        if (kept === was.get(issue.key)) return;
-        yield* Ref.set(base, new Map(was).set(issue.key, kept));
-        yield* publish;
-      });
+     * newer; and as the last read of each beyond the snapshot. */
+    const keep = (issues: readonly Issue[], add = false) =>
+      Effect.andThen(
+        Ref.update(
+          read,
+          (was) => new Map([...was, ...issues.map((each) => [each.key, each] as const)]),
+        ),
+        Ref.update(base, (was) => {
+          const next = new Map(was);
+          for (const issue of issues)
+            if (add || was.has(issue.key)) next.set(issue.key, newer(was.get(issue.key), issue));
+          return next;
+        }),
+      );
 
-    /** Reads one issue again, after a change to it, into the snapshot. */
+    /** Reads one issue again, after an edit of it, into the snapshot. */
     const refreshOne = (key: string, add = false) =>
       Effect.gen(function* () {
         const connection = yield* session.connection;
@@ -202,8 +257,21 @@ export const makeSnapshot = (
           connection.fields,
           key,
         );
-        yield* offer(issue, add);
+        yield* keep([issue], add);
+        yield* publish;
         return issue;
+      });
+
+    /** Reads `keys` again in one request, after changes to them: the `settle`
+     * that ends the changes shows what it read. */
+    const reread = (keys: readonly string[]) =>
+      Effect.gen(function* () {
+        const connection = yield* session.connection;
+        const answer = yield* decodePage(
+          yield* session.ask(requests.issues(keys, fieldsFor(connection), ["transitions"])),
+          "the issues changed",
+        );
+        yield* keep(answer.issues.flatMap((raw) => issueOf(raw, connection.fields) ?? []));
       });
 
     /** The issue as Jira last said it, without changes on their way. */
@@ -223,34 +291,41 @@ export const makeSnapshot = (
           : withPending(issue, (yield* Ref.get(pending)).get(key), at);
       });
 
-    /** Shows `change` on the issue until `settle` takes it back. */
-    const setPending = (key: string, change: Pending) =>
-      Effect.andThen(
-        Ref.update(pending, (was) => new Map(was).set(key, { ...was.get(key), ...change })),
-        publish,
-      );
-
-    /** Takes back the fields `change` set, where a later change hasn't set
-     * them again since: each change owns only its own overlay. */
-    const settle = (key: string, change: Pending) =>
+    /** Shows each change on its issue until `settle` takes it back. */
+    const setPending = (changes: readonly Changing[]) =>
       Effect.andThen(
         Ref.update(pending, (was) => {
-          const now = was.get(key);
-          if (now === undefined) return was;
-          const left: { status?: Pending["status"]; assignee?: Pending["assignee"] } = { ...now };
-          if (change.status !== undefined && Object.is(now.status, change.status))
-            delete left.status;
-          if (change.assignee !== undefined && Object.is(now.assignee, change.assignee))
-            delete left.assignee;
           const next = new Map(was);
-          if (Object.keys(left).length === 0) next.delete(key);
-          else next.set(key, left);
+          for (const each of changes)
+            next.set(each.key, { ...next.get(each.key), ...each.pending });
           return next;
         }),
         publish,
       );
 
-    const remember = (issue: Issue) => offer(issue);
+    /** Takes back the fields each change set, where a later change hasn't set
+     * them again since: each change owns only its own overlay. */
+    const settle = (changes: readonly Changing[]) =>
+      Effect.andThen(
+        Ref.update(pending, (was) => {
+          const next = new Map(was);
+          for (const { key, pending: change } of changes) {
+            const now = next.get(key);
+            if (now === undefined) continue;
+            const left: { status?: Pending["status"]; assignee?: Pending["assignee"] } = { ...now };
+            if (change.status !== undefined && Object.is(now.status, change.status))
+              delete left.status;
+            if (change.assignee !== undefined && Object.is(now.assignee, change.assignee))
+              delete left.assignee;
+            if (Object.keys(left).length === 0) next.delete(key);
+            else next.set(key, left);
+          }
+          return next;
+        }),
+        publish,
+      );
+
+    const remember = (issue: Issue) => Effect.andThen(keep([issue]), publish);
 
     const clear = Effect.gen(function* () {
       yield* Ref.set(base, new Map());
@@ -267,6 +342,7 @@ export const makeSnapshot = (
     return {
       check,
       refreshOne,
+      reread,
       known,
       settled,
       setPending,

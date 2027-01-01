@@ -1,6 +1,7 @@
 // Changes on their way while other things happen: a site disconnected,
 // Undo pressed early, a call cut off, a poll that started before, a fresh
-// read. Each holds a request mid-flight.
+// read. Each holds a request mid-flight. And a change to many issues: what it
+// publishes, asks and says.
 import { expect, it } from "@effect/vitest";
 import { startQuark } from "@matter/testing";
 import * as Deferred from "effect/Deferred";
@@ -12,9 +13,9 @@ import type { HttpRequest } from "../src/jira/http.ts";
 import { Http } from "../src/jira/http.ts";
 import type { Issue } from "../src/model.ts";
 import { issuesService } from "../src/service.ts";
-import { newer } from "../src/snapshot.ts";
-import { EMAIL, FakeJira, SITE, siteAt } from "./fake-jira.ts";
-import { advance, attaching, recording, START, typesToken } from "./support.ts";
+import { makeSnapshot, newer } from "../src/snapshot.ts";
+import { EMAIL, FakeJira, LEO, limited, ME, SITE, siteAt } from "./fake-jira.ts";
+import { advance, attaching, connected, recording, START, typesToken } from "./support.ts";
 
 const MINUTE = 60 * 1000;
 
@@ -140,5 +141,314 @@ it.effect("a read that began before a change never takes the change back", () =>
     expect(newer(after, before)).toBe(after);
     expect(newer(before, after)).toBe(after);
     expect(newer(undefined, before)).toBe(before);
+    // What says the same stays itself, by which a publish knows it unchanged.
+    expect(newer(before, structuredClone(before))).toBe(before);
   }),
+);
+
+it.effect("a later change to an issue keeps showing while the one before it settles", () =>
+  Effect.gen(function* () {
+    const { run, site, hold, free } = yield* holding(assignee);
+    hold();
+    yield* run.call(issuesService.assign, { keys: ["WEB-221", "WEB-230"], to: "nobody" });
+    yield* run.call(issuesService.assign, { keys: ["WEB-221"], to: "me" });
+    const shown: (string | undefined)[] = [];
+    yield* Effect.forkChild(
+      run.until(issuesService.issues, (issues) => {
+        shown.push(issues.find((each) => each.key === "WEB-221")?.assignee?.accountId);
+        return false;
+      }),
+    );
+    yield* Effect.yieldNow;
+    yield* free;
+    yield* run.until(
+      issuesService.issues,
+      () => asks(site, "/assignee").length === 3 && asks(site, "/bulkfetch").length === 2,
+    );
+    expect(site.issue("WEB-221").assignee).toBe(ME.accountId);
+    // The first change settled, and the second, and neither showed nobody.
+    expect(shown.length).toBeGreaterThan(1);
+    expect(new Set(shown)).toEqual(new Set([ME.accountId]));
+  }),
+);
+
+/** A site with `count` more issues of Mia's, MANY-1 on, all In Progress. */
+const many = (count: number) => {
+  const site = new FakeJira(siteAt(START), START);
+  const like = site.issue("WEB-221");
+  const keys = Array.from({ length: count }, (_, at) => `MANY-${at + 1}`);
+  site.issues.push(...keys.map((key) => ({ ...like, key, comments: [], history: [] })));
+  return { site, keys };
+};
+const asks = (site: FakeJira, tail: string) =>
+  site.jiraRequests.filter((each) => each.path.endsWith(tail));
+const offered = (run: Effect.Success<ReturnType<typeof connected>>["quark"]) =>
+  run.until(issuesService.change, (line) => line?._tag === "changed" && line.undoable);
+
+it.effect("a change to many issues shows at once, goes ten at a time and is read as it goes", () =>
+  Effect.gen(function* () {
+    const { site, keys } = many(25);
+    const { quark: run, recorded } = yield* connected({ site });
+    let shows = 0;
+    yield* Effect.forkChild(
+      run.until(issuesService.issues, () => {
+        shows++;
+        return false;
+      }),
+    );
+    yield* Effect.yieldNow;
+    let [flying, most] = [0, 0];
+    /** What the list shows of them as the first of them is sent. */
+    let first: readonly (string | undefined)[] = [];
+    site.before = () =>
+      Effect.gen(function* () {
+        most = Math.max(most, ++flying);
+        const issues = yield* run.read(issuesService.issues);
+        if (first.length === 0) first = keys.map((key) => statusOf(issues, key));
+        yield* Effect.yieldNow;
+        flying--;
+      });
+    const before = { asked: site.jiraRequests.length, shows, told: recorded.told };
+    yield* run.call(issuesService.move, { keys, to: "In Review" });
+    const line = yield* offered(run);
+    expect(line).toMatchObject({ line: "Moved 25 issues to In Review" });
+    expect(first).toEqual(keys.map(() => "In Review"));
+    expect(most).toBe(10);
+    expect(asks(site, "/transitions")).toHaveLength(25);
+    expect(
+      asks(site, "/bulkfetch").map(
+        (each) => (each.body as { issueIdsOrKeys: string[] }).issueIdsOrKeys.length,
+      ),
+    ).toEqual([10, 10, 5]);
+    expect(site.jiraRequests.length - before.asked).toBe(28);
+    // Once to show it, once as each ten has settled.
+    expect(shows - before.shows).toBe(4);
+    expect(recorded.told - before.told).toBe(4);
+
+    if (line?._tag !== "changed") throw new Error("A change line");
+    yield* run.call(issuesService.undo, { id: line.id });
+    expect(keys.every((key) => site.issue(key).status === "In Progress")).toBe(true);
+    const issues = yield* run.read(issuesService.issues);
+    expect(keys.every((key) => statusOf(issues, key) === "In Progress")).toBe(true);
+  }),
+);
+
+it.effect("a change to one issue is two requests: the change, and the issue read again", () =>
+  Effect.gen(function* () {
+    const { quark: run, site } = yield* connected();
+    const before = site.jiraRequests.length;
+    yield* run.call(issuesService.move, { keys: ["WEB-221"], to: "In Review" });
+    yield* offered(run);
+    expect(site.jiraRequests.slice(before).map((each) => each.path)).toEqual([
+      "/rest/api/3/issue/WEB-221/transitions",
+      "/rest/api/3/issue/bulkfetch",
+    ]);
+  }),
+);
+
+it.effect("one issue Jira refuses goes back, and the rest of the change is made", () =>
+  Effect.gen(function* () {
+    const { site, keys } = many(12);
+    site.issue("MANY-3").refuseMoves = "Resolution is required.";
+    const { quark: run } = yield* connected({ site });
+    yield* run.call(issuesService.move, { keys, to: "In Review" });
+    expect(yield* run.until(issuesService.change, (line) => line?._tag === "refused")).toEqual({
+      _tag: "refused",
+      line: "Couldn't move 12 issues",
+      message: "Resolution is required.",
+    });
+    const issues = yield* run.read(issuesService.issues);
+    for (const key of keys) {
+      const status = key === "MANY-3" ? "In Progress" : "In Review";
+      expect([key, site.issue(key).status, statusOf(issues, key)]).toEqual([key, status, status]);
+    }
+  }),
+);
+
+it.effect("an issue Jira can't read again is as it was last read, until the next check", () =>
+  Effect.gen(function* () {
+    const { quark: run, site } = yield* connected();
+    site.issue("WEB-230").failsInBulk = "Try again later.";
+    yield* run.call(issuesService.move, { keys: ["WEB-230", "WEB-231"], to: "In Progress" });
+    const settled = yield* run.until(
+      issuesService.issues,
+      (issues) => statusOf(issues, "WEB-230") === "To Do",
+    );
+    expect(statusOf(settled, "WEB-231")).toBe("In Progress");
+    yield* advance(site, 2 * MINUTE);
+    yield* run.until(
+      issuesService.issues,
+      (issues) => statusOf(issues, "WEB-230") === "In Progress",
+    );
+  }),
+);
+
+it.effect("a change Jira asks to slow down for is asked again after the wait it gives", () =>
+  Effect.gen(function* () {
+    const { site, keys } = many(10);
+    const { quark: run } = yield* connected({ site });
+    site.failNext = [429, 429, 429];
+    const sent = yield* Deferred.make<void>();
+    site.before = () =>
+      asks(site, "/transitions").length === 9 ? Deferred.succeed(sent, undefined) : Effect.void;
+    yield* run.call(issuesService.move, { keys, to: "In Review" });
+    yield* Deferred.await(sent);
+    yield* advance(site, 999);
+    expect(asks(site, "/transitions")).toHaveLength(10);
+    yield* advance(site, 1);
+    yield* offered(run);
+    expect(asks(site, "/transitions")).toHaveLength(13);
+    expect(keys.every((key) => site.issue(key).status === "In Review")).toBe(true);
+  }),
+);
+
+it.effect(
+  "what Jira keeps putting off, or for long, fails as limited; a comment isn't sent again",
+  () =>
+    Effect.gen(function* () {
+      const { quark: run, site } = yield* connected({ permissions: { read: true, change: true } });
+      const move = { key: "WEB-221", to: "In Review" };
+      site.failNext = [429, 429, 429];
+      const moving = yield* Effect.forkChild(
+        Effect.flip(run.agent.call(issuesService.moveIssue, move)),
+      );
+      for (const sent of [1, 2]) {
+        yield* run.until(issuesService.issues, () => asks(site, "/transitions").length === sent);
+        yield* advance(site, 1000);
+      }
+      expect(yield* Fiber.join(moving)).toMatchObject({ _tag: "JIRA_LIMITED" });
+      expect(asks(site, "/transitions")).toHaveLength(3);
+
+      let asked = 0;
+      site.override = () => {
+        asked++;
+        return limited(60);
+      };
+      expect(yield* Effect.flip(run.agent.call(issuesService.moveIssue, move))).toMatchObject({
+        _tag: "JIRA_LIMITED",
+      });
+      expect(asked).toBe(1);
+      site.override = () => {
+        asked++;
+        return limited(1);
+      };
+      expect(
+        yield* Effect.flip(run.call(issuesService.sendComment, { key: "WEB-221", markdown: "Hi" })),
+      ).toMatchObject({ _tag: "JIRA_LIMITED" });
+      expect(asked).toBe(2);
+    }),
+);
+
+it.effect(
+  "a disconnect halfway sends the rest to the site they were chosen on, and reads nothing",
+  () =>
+    Effect.gen(function* () {
+      const { run, site, hold, free } = yield* holding(transitions);
+      hold();
+      yield* run.call(issuesService.move, { keys: ["WEB-230", "WEB-231"], to: "In Progress" });
+      yield* run.call(issuesService.disconnect);
+      yield* free;
+      yield* run.until(issuesService.change, () => site.issue("WEB-231").status === "In Progress");
+      expect(asks(site, "/bulkfetch")).toEqual([]);
+      expect(yield* run.read(issuesService.issues)).toEqual([]);
+    }),
+);
+
+it.effect(
+  "a check that finds nothing changed sends the window nothing, and tells what's held",
+  () =>
+    Effect.gen(function* () {
+      const { quark: run, site, recorded } = yield* connected();
+      let shows = 0;
+      yield* Effect.forkChild(
+        run.until(issuesService.issues, () => {
+          shows++;
+          return false;
+        }),
+      );
+      yield* Effect.yieldNow;
+      const before = { shows, told: recorded.told };
+      yield* run.call(issuesService.refresh);
+      yield* Effect.yieldNow;
+      expect(shows).toBe(before.shows);
+      expect(recorded.told).toBe(before.told + 1);
+      // Its title changed, though not when Jira says it last changed.
+      site.issue("WEB-221").summary = "Cache the whole price breakdown";
+      yield* run.call(issuesService.refresh);
+      yield* Effect.yieldNow;
+      expect(shows).toBe(before.shows + 1);
+    }),
+);
+
+it.effect(
+  "a publish sends only the issues that changed, in their places",
+  () =>
+    Effect.gen(function* () {
+      const sent: unknown[] = [];
+      const states = {
+        issues: {
+          set: (value: readonly Issue[]) =>
+            Effect.sync(() => void sent.push(value.map((each) => each.key))),
+          change: (draft: (value: Issue[]) => void) =>
+            Effect.sync(() => {
+              const places: Issue[] = [];
+              draft(places);
+              sent.push(
+                Object.fromEntries(Object.entries(places).map(([at, { key }]) => [at, key])),
+              );
+            }),
+        },
+        activity: { change: () => Effect.void },
+      };
+      const site = new FakeJira(siteAt(START), START);
+      const person = { accountId: ME.accountId, name: ME.displayName };
+      const nobody = { assignee: null };
+      const snapshot = yield* makeSnapshot(
+        {
+          connection: Effect.succeed({
+            site: SITE,
+            email: EMAIL,
+            cloudId: "cloud-1",
+            me: person,
+            fields: { sprint: null, team: null, rank: null },
+          }),
+          ask: (request: { method: "GET" | "POST" | "PUT"; path: string; body?: unknown }) =>
+            Effect.sync(() => {
+              const answer = site.answer({
+                method: request.method,
+                url: `https://api.atlassian.com/ex/jira/cloud-1/rest/api/3${request.path}`,
+                headers: {
+                  authorization: `Basic ${Buffer.from(`${EMAIL}:token-1`).toString("base64")}`,
+                },
+                body: JSON.stringify(request.body),
+              });
+              return JSON.parse(new TextDecoder().decode(answer.body));
+            }),
+        } as never,
+        states,
+        () => Effect.void,
+        Effect.succeed(START),
+      );
+      yield* snapshot.check;
+      const order = sent[0] as string[];
+      const place = (key: string) => ({ [order.indexOf(key)]: key });
+      yield* snapshot.setPending([
+        { key: "WEB-221", pending: nobody },
+        { key: "WEB-230", pending: nobody },
+      ]);
+      // The other one still on its way isn't sent again.
+      yield* snapshot.settle([{ key: "WEB-221", pending: nobody }]);
+      yield* snapshot.settle([{ key: "WEB-221", pending: nobody }]);
+      site.issue("WEB-231").assignee = LEO.accountId;
+      yield* snapshot.check;
+      expect(sent.slice(1)).toEqual([
+        { ...place("WEB-221"), ...place("WEB-230") },
+        place("WEB-221"),
+        place("WEB-231"),
+      ]);
+      // An issue that changed moves to the list's head: its order is another.
+      site.issue("WEB-180").updated = START + MINUTE;
+      yield* snapshot.check;
+      expect(sent.at(-1)).toEqual(["WEB-180", ...order.filter((key) => key !== "WEB-180")]);
+    }) as Effect.Effect<void>,
 );

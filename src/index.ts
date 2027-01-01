@@ -98,12 +98,13 @@ export default defineQuark({
 
     const session = yield* makeSession(connection, atlassian(process.env.MATTER_JIRA_STAND_IN));
 
-    // Matter's search and every held issue follow each publish, one at a time.
-    const publishing = yield* Semaphore.make(1);
-    const published = (shown: readonly Issue[]) =>
-      publishing.withPermit(
+    // Matter's search and every held issue follow what the list shows, told one
+    // at a time.
+    const telling = yield* Semaphore.make(1);
+    const tell = (shown: Effect.Effect<readonly Issue[]>) =>
+      telling.withPermit(
         Effect.gen(function* () {
-          yield* Palette.publish(shown.slice(0, PALETTE_LIMITS.entries).map(entryOf)).pipe(
+          yield* Palette.publish((yield* shown).slice(0, PALETTE_LIMITS.entries).map(entryOf)).pipe(
             Effect.catch((failed) =>
               Effect.logWarning(`Matter's search wasn't told: ${failed.message}`),
             ),
@@ -111,12 +112,12 @@ export default defineQuark({
           yield* Gluons.changed("issue");
         }),
       );
-    const snapshot = yield* makeSnapshot(session, { issues, activity }, published, now);
+    const snapshot = yield* makeSnapshot(session, { issues, activity }, tell, now);
 
-    const look = (key: string) =>
+    const look = (keys: readonly string[]) =>
       Effect.flatMap(now, (at) =>
         kept.change((draft) => {
-          draft.seen[key] = at;
+          for (const key of keys) draft.seen[key] = at;
         }),
       ).pipe(Effect.orDie);
 
@@ -333,7 +334,7 @@ export default defineQuark({
         );
         const answer = yield* decodeJira(CreatedIssueAnswer, raw, "the new issue");
         yield* made.set(place);
-        yield* look(answer.key);
+        yield* look([answer.key]);
         yield* snapshot.refreshOne(answer.key, true).pipe(Effect.ignore);
         return { key: answer.key, ...place };
       });
@@ -341,7 +342,7 @@ export default defineQuark({
     const sendComment = (key: string, markdown: string) =>
       Effect.gen(function* () {
         yield* session.ask(requests.comment(key, markdownToAdf(markdown)));
-        yield* look(key);
+        yield* look([key]);
         yield* snapshot.refreshOne(key).pipe(Effect.ignore);
       });
 
@@ -444,7 +445,7 @@ export default defineQuark({
           }),
           disconnect: () => disconnect,
           refresh: () => checkNow,
-          look: ({ key }) => look(key),
+          look: ({ key }) => look([key]),
           move: ({ keys, to }) =>
             Effect.asVoid(Effect.ignore(changes.move(keys, to, false, forked))),
           assign: Effect.fn(function* ({ keys, to }) {

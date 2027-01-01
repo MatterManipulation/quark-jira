@@ -16,7 +16,7 @@ import {
   SiteNotFound,
   TokenRefused,
 } from "../failures.ts";
-import { Http, type HttpAnswer } from "./http.ts";
+import { Http, type HttpAnswer, type NoAnswer } from "./http.ts";
 import { refusalWords } from "./wire.ts";
 
 /** The most an answer about issues may hold. */
@@ -78,16 +78,36 @@ export interface Ask {
   readonly body?: unknown;
   /** The issue asked about: a 404 is that it isn't there. */
   readonly about?: string;
+  /** Asked once, whatever Jira answers: it makes something, which asking
+   * again could make twice. */
+  readonly once?: true;
 }
 
 const q = (value: string) => encodeURIComponent(value);
+
+/** How many times more a request is asked when Jira says to slow down, and
+ * the longest wait it may ask for, in seconds: an agent's call has thirty. */
+const AGAIN = 2;
+const LONGEST_WAIT = 5;
+
+/** Sends a request, up to `again` times more after a 429, each once the
+ * `Retry-After` it gives has passed. */
+const patiently = (send: Effect.Effect<HttpAnswer, NoAnswer>, again: number) =>
+  Effect.gen(function* () {
+    for (let left = again; ; left--) {
+      const answer = yield* send;
+      const wait = Number(answer.headers["retry-after"] ?? Number.NaN);
+      if (answer.status !== 429 || left === 0 || !(wait <= LONGEST_WAIT)) return answer;
+      yield* Effect.sleep(`${wait} seconds`);
+    }
+  });
 
 /** Asks Jira as the person, and answers its JSON. */
 export const ask = (origins: Origins, signed: Signed, request: Ask) =>
   Effect.gen(function* () {
     const http = yield* Http;
-    const answer = yield* http
-      .send(
+    const answer = yield* patiently(
+      http.send(
         {
           method: request.method,
           url: `${origins.gateway}/ex/jira/${q(signed.cloudId)}/rest/api/3${request.path}`,
@@ -97,8 +117,9 @@ export const ask = (origins: Origins, signed: Signed, request: Ask) =>
           ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
         },
         MAX_JSON,
-      )
-      .pipe(Effect.mapError((failure) => new JiraUnreachable({ cause: failure.cause })));
+      ),
+      request.once === true ? 0 : AGAIN,
+    ).pipe(Effect.mapError((failure) => new JiraUnreachable({ cause: failure.cause })));
     if (answer.status < 200 || answer.status >= 300)
       return yield* refusalOf(answer, signed.site, request.about);
     if (answer.status === 204 || answer.body.byteLength === 0) return undefined;
@@ -175,6 +196,13 @@ export const requests = {
     path: `/issue/${q(key)}?fields=${q(fields.join(","))}&expand=${q(expand)}`,
     about: key,
   }),
+  /** Several issues in one answer, a hundred at most. One Jira can't find or
+   * show the person is left out of it. */
+  issues: (keys: readonly string[], fields: readonly string[], expand: readonly string[]): Ask => ({
+    method: "POST",
+    path: "/issue/bulkfetch",
+    body: { issueIdsOrKeys: keys, fields, expand },
+  }),
   comments: (key: string, startAt: number, max: number): Ask => ({
     method: "GET",
     path: `/issue/${q(key)}/comment?orderBy=-created&startAt=${startAt}&maxResults=${max}`,
@@ -197,6 +225,7 @@ export const requests = {
     path: `/issue/${q(key)}/comment`,
     body: { body },
     about: key,
+    once: true,
   }),
   edit: (key: string, fields: Readonly<Record<string, unknown>>): Ask => ({
     method: "PUT",
@@ -208,6 +237,7 @@ export const requests = {
     method: "POST",
     path: "/issue",
     body: { fields },
+    once: true,
   }),
   projects: (): Ask => ({
     method: "GET",

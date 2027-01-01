@@ -30,11 +30,13 @@ type PaletteEntry = Parameters<typeof Palette.publish>[0][number];
  * both through Matter itself (`tools.test.ts`). */
 export interface Recorded {
   palette: readonly PaletteEntry[];
+  /** How many times the palette was published. */
+  told: number;
   readonly attached: unknown[];
 }
 
 export const recording = (): { recorded: Recorded; layer: Layer.Layer<Palette> } => {
-  const recorded: Recorded = { palette: [], attached: [] };
+  const recorded: Recorded = { palette: [], told: 0, attached: [] };
   return {
     recorded,
     layer: Layer.succeed(
@@ -43,6 +45,7 @@ export const recording = (): { recorded: Recorded; layer: Layer.Layer<Palette> }
         publish: (entries: readonly PaletteEntry[]) =>
           Effect.sync(() => {
             recorded.palette = entries;
+            recorded.told++;
           }),
       } as never),
     ),
