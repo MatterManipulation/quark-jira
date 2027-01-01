@@ -1,9 +1,9 @@
 // Changes to your issues: a move, an assignment, a snooze, Up next. Each
-// shows on the issue at once and is sent to Jira after, one at a time; a
-// line says what changed for ten seconds, with Undo where it can go back; a
-// refusal by Jira puts the issue back and says why in Jira's words. The
-// window's acts answer once the change shows; an agent's wait for Jira's
-// answer.
+// shows on its issues at once and is sent to Jira after, one change at a
+// time and ten of its issues together; a line says what changed for ten
+// seconds, with Undo where it can go back; a refusal by Jira puts the issue
+// back and says why in Jira's words. The window's acts answer once the
+// change shows; an agent's wait for Jira's answer.
 import type { StateWriteFailed } from "@matter/sdk";
 import type { Quark } from "@matter/sdk/backend";
 import type * as Cause from "effect/Cause";
@@ -18,6 +18,9 @@ import type { Issue, Move, Person } from "./model.ts";
 import { type ChangeLine, UNDO_MS } from "./service.ts";
 import type { Session } from "./session.ts";
 import type { Pending, Snapshot, Told } from "./snapshot.ts";
+
+/** The most issues sent at once, which one request then reads again. */
+const TOGETHER = 10;
 
 /** One issue's change: what shows meanwhile, and the request that sends it. */
 interface Step {
@@ -69,7 +72,7 @@ export const moveNamed = (issue: Issue, to: string): Move | null => {
 
 export interface ChangeStates {
   readonly change: { readonly set: (value: ChangeLine) => Effect.Effect<void, StateWriteFailed> };
-  readonly look: (key: string) => Effect.Effect<void>;
+  readonly look: (keys: readonly string[]) => Effect.Effect<void>;
 }
 
 /** The first expected failure a cause holds; a defect stays one. */
@@ -126,46 +129,58 @@ export const makeChanges = (
         issue === undefined ? Effect.fail(new NoSuchIssue({ key })) : Effect.succeed(issue),
       );
 
-    /** Sends `steps` one after another, on `as`, each in the one lane. A
-     * step's overlay goes when it ends, however it ends (a refusal puts the
-     * issue back; an interrupted send leaves Jira's answer to the next
-     * read). Answers the first refusal, after the rest were tried. */
-    const send = (as: Signed, steps: readonly Begun[]) =>
-      Effect.gen(function* () {
-        let refused: AskFailure | undefined;
-        for (const step of steps) {
-          const sent = yield* Effect.exit(
-            lane
-              .withPermit(
-                Effect.gen(function* () {
-                  yield* session.askAs(as, step.request);
-                  // A site connected since has issues of its own: leave them be.
-                  const current = yield* Effect.option(session.signed);
-                  if (current._tag === "None" || current.value.cloudId !== as.cloudId) return;
-                  yield* snapshot.refreshOne(step.key).pipe(Effect.ignore);
-                  yield* states.look(step.key);
-                }),
-              )
-              .pipe(
-                Effect.ensuring(
-                  Effect.andThen(snapshot.settle(step.key, step.pending), end(step.key, step.done)),
-                ),
-              ),
-          );
-          if (sent._tag === "Failure" && refused === undefined) refused = firstFailure(sent.cause);
-        }
-        return refused;
-      }).pipe(
-        // Steps not reached when interrupted show nothing either.
-        Effect.ensuring(
-          Effect.forEach(
-            steps,
-            (step) =>
-              Effect.andThen(snapshot.settle(step.key, step.pending), end(step.key, step.done)),
-            { discard: true },
-          ),
-        ),
+    /** Takes `steps` off their issues and off the way. */
+    const ended = (steps: readonly Begun[]) =>
+      Effect.andThen(
+        snapshot.settle(steps),
+        Effect.forEach(steps, (step) => end(step.key, step.done), { discard: true }),
       );
+
+    /** Sends `some` of a change on `as`, together, and reads them again;
+     * answers the first refusal. */
+    const sendTogether = (as: Signed, some: readonly Begun[]) =>
+      Effect.gen(function* () {
+        const sent = yield* Effect.forEach(
+          some,
+          (step) => Effect.exit(session.askAs(as, step.request)),
+          { concurrency: TOGETHER },
+        );
+        let refused: AskFailure | undefined;
+        for (const each of sent) if (each._tag === "Failure") refused ??= firstFailure(each.cause);
+        const taken = some.flatMap(({ key }, n) => (sent[n]?._tag === "Success" ? [key] : []));
+        // A site connected since has issues of its own: leave them be.
+        const current = yield* Effect.option(session.signed);
+        if (current._tag === "None" || current.value.cloudId !== as.cloudId) return refused;
+        if (taken.length === 0) return refused;
+        yield* snapshot.reread(taken).pipe(Effect.ignore);
+        yield* states.look(taken);
+        return refused;
+      });
+
+    /** Sends `steps` on `as`, ten at a time, and reads each ten again. It has
+     * the one lane until the last of them, so a later change to any of its
+     * issues is sent after it. Their overlays go when they end, however they
+     * end (a refusal puts the issue back; an interrupted send leaves Jira's
+     * answer to the next read). Answers the first refusal, after the rest
+     * were tried. */
+    const send = (as: Signed, steps: readonly Begun[]) =>
+      Effect.suspend(() => {
+        let left = steps;
+        return Effect.gen(function* () {
+          let refused: AskFailure | undefined;
+          while (left.length > 0) {
+            const some = left.slice(0, TOGETHER);
+            left = left.slice(TOGETHER);
+            const refusal = yield* sendTogether(as, some).pipe(Effect.ensuring(ended(some)));
+            refused ??= refusal;
+          }
+          return refused;
+        }).pipe(
+          lane.withPermit,
+          // Steps not reached when interrupted show nothing either.
+          Effect.ensuring(Effect.suspend(() => ended(left))),
+        );
+      });
 
     /** Says `line`, with Undo (`undo`) where it is given; answers the line's id. */
     const said = (line: string, undo: Effect.Effect<void, UndoFailure, Told> | null) =>
@@ -256,14 +271,11 @@ export const makeChanges = (
         yield* said(line, undo !== null && (yield* canUndo(undo)) ? undo.back : null);
       });
 
-    /** Shows each step on its issue and marks it on its way. */
+    /** Shows the steps on their issues, together, and marks them on their way. */
     const shown = (steps: readonly Step[]) =>
-      Effect.forEach(steps, (step) =>
-        Effect.gen(function* () {
-          const done = yield* begin(step.key);
-          yield* snapshot.setPending(step.key, step.pending);
-          return { ...step, done };
-        }),
+      Effect.tap(
+        Effect.forEach(steps, (step) => Effect.map(begin(step.key), (done) => ({ ...step, done }))),
+        (begun) => snapshot.setPending(begun),
       );
 
     /** Undo's own sends, once every change on its way to `keys` has settled,

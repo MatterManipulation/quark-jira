@@ -185,7 +185,12 @@ export const issuesService = defineService("issues", {
   snooze: { input: { keys: Keys, until: Schema.Finite } },
   wake: { input: { keys: Keys } },
   upNext: { input: { keys: Keys, on: Schema.Boolean } },
-  undo: { input: { id: Schema.Finite }, errors: [NothingToUndo] },
+  undo: {
+    input: { id: Schema.Finite },
+    errors: [NothingToUndo],
+    // It waits for the change to land, then sends as many back.
+    timeout: "5 minutes",
+  },
   dismiss: {},
   read: { input: KeyInput, output: IssuePage, errors: asking },
   comments: {

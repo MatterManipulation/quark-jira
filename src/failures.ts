@@ -68,7 +68,7 @@ export class JiraRefused extends CodedError<JiraRefused>()("JIRA_REFUSED", {
 
 export class JiraLimited extends CodedError<JiraLimited>()("JIRA_LIMITED", {
   message: "Jira asked to slow down.",
-  guidance: "Jira's quark waits and asks again on its own.",
+  guidance: "Wait a minute, then try again. The list asks again on its own.",
 }) {}
 
 export class JiraUnreachable extends CodedError<JiraUnreachable>()("JIRA_UNREACHABLE", {
