@@ -9,6 +9,8 @@
 - An issue opens with its title and status at once, its description and comments following together, and one you go back to shows as you left it while it is read again; its description is edited once that is done. An agent's `read_issue` waits less too.
 - Typing keeps up on a slow computer: a letter in the search shows at once and the list follows it, rows out of sight wait until you come near, and a comment under a long thread types as freely as under none.
 
+- An agent's find says how many issues there are, where each is in your list and who asked what of you; a search by JQL says the last two where your list was read in the last two minutes. It changes several issues in one go, and the line you approve names each. Where several are moved or assigned, its answer says which were and why any weren't. A new issue in a project or of a type that isn't there is refused with the ones there are.
+- An issue an agent finds with JQL keeps its moves: its row keeps its next move, and the agent can move it.
 - An agent's `edit_issue` keeps a description holding what Markdown can't carry, as the page does: it says what the description holds (a table, a mention) and leaves it to be edited in Jira. Edit in Jira on the page says the same.
 
 - None of your own issues is left out of the list, Matter's search or an agent's for the many you watch. Where Jira has more of yours, or of those you watch, than the list holds, the list and an agent's find say so.

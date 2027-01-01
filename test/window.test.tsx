@@ -420,7 +420,7 @@ test("the find card draws eight rows at most and says how many more", async () =
   const { container } = await draw(
     <FoundCard
       input={{ words: "issue" }}
-      result={{ issues }}
+      result={{ total: 40, issues, next: "25" }}
       caller={{ kind: "outside" } as never}
       callTool={async (name, input) => {
         called.push({ name, input });
@@ -430,7 +430,7 @@ test("the find card draws eight rows at most and says how many more", async () =
     />,
   );
   expect(container.querySelectorAll("button.jira-found-row")).toHaveLength(8);
-  expect(container.querySelector(".jira-found-more")?.textContent).toBe("and 3 more");
+  expect(container.querySelector(".jira-found-more")?.textContent).toBe("and 32 more");
   expect(container.querySelector(".jira-found-parent")?.textContent).toBe(
     "WEB-200 Checkout redesign",
   );
@@ -466,6 +466,31 @@ test("a list Jira has more for says so, yours and Watching each for itself", asy
   expect(said()).toBe("None of those changed last has those words.");
   await type("ops-99");
   expect(said()).toBe("Enter opens OPS-99.");
+});
+
+test("the find card counts what is left only where it is known", async () => {
+  const issues = Array.from({ length: 25 }, (_, at) => ({
+    key: `WEB-${at + 1}`,
+    title: `Issue ${at + 1}`,
+    status: "To Do",
+  }));
+  const left = async (result: { total?: number; next?: string }) => {
+    const { container } = await draw(
+      <FoundCard
+        input={{}}
+        result={{ issues, ...result }}
+        caller={{ kind: "outside" } as never}
+        callTool={async () => ({ content: [] })}
+        client={testClient()}
+      />,
+    );
+    return container.querySelector(".jira-found-more")?.textContent;
+  };
+  // A later page carries no total; Jira's estimate may be under what came.
+  expect(await left({ next: "50" })).toBe("and more");
+  expect(await left({ total: 10, next: "25" })).toBe("and more");
+  expect(await left({ total: 90, next: "25" })).toBe("and 82 more");
+  expect(await left({ total: 10 })).toBe("and 17 more");
 });
 
 test("a description draws every node kind Jira documents, its attached picture read through the quark", async () => {

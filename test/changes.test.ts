@@ -110,7 +110,7 @@ it.effect("an agent's move cut off on its way leaves no status drawn over Jira's
     const { run, hold } = yield* holding(transitions, { read: true, change: true });
     hold();
     const moving = yield* Effect.forkChild(
-      run.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "In Review" }),
+      run.agent.call(issuesService.moveIssue, { keys: ["WEB-221"], to: "In Review" }),
     );
     yield* run.until(issuesService.issues, (issues) => statusOf(issues, "WEB-221") === "In Review");
     yield* Fiber.interrupt(moving);
@@ -308,7 +308,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { quark: run, site } = yield* connected({ permissions: { read: true, change: true } });
-      const move = { key: "WEB-221", to: "In Review" };
+      const move = { keys: ["WEB-221"], to: "In Review" };
       site.failNext = [429, 429, 429];
       const moving = yield* Effect.forkChild(
         Effect.flip(run.agent.call(issuesService.moveIssue, move)),
@@ -360,10 +360,12 @@ it.effect("a held issue outside the list is told as it changes, settles and is e
         return recorded.told - before;
       });
     // Once as it shows, once as it settles.
-    expect(yield* toldBy(run.agent.call(issuesService.moveIssue, { key, to: "In Progress" }))).toBe(
-      2,
-    );
-    expect(yield* toldBy(run.agent.call(issuesService.assignIssue, { key, to: "nobody" }))).toBe(2);
+    expect(
+      yield* toldBy(run.agent.call(issuesService.moveIssue, { keys: [key], to: "In Progress" })),
+    ).toBe(2);
+    expect(
+      yield* toldBy(run.agent.call(issuesService.assignIssue, { keys: [key], to: "nobody" })),
+    ).toBe(2);
     expect(
       yield* toldBy(run.agent.call(issuesService.editIssue, { key, title: "Rotate the keys" })),
     ).toBe(1);

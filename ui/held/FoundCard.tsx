@@ -13,7 +13,9 @@ export const FOUND_SHOWN = 8;
 export function FoundCard({ result, callTool }: CardPropsOf<typeof views, "found">) {
   const [failed, setFailed] = useState<string | null>(null);
   const rows = result.issues.slice(0, FOUND_SHOWN);
-  const more = result.issues.length - rows.length;
+  const { issues, total = 0, next } = result;
+  // With pages to come, only a total above what came says how many there are.
+  const count = next === undefined ? issues.length : total > issues.length ? total : null;
   if (rows.length === 0) return <p className="jira-found-none">No issues found.</p>;
   return (
     <div className="jira-found">
@@ -42,8 +44,10 @@ export function FoundCard({ result, callTool }: CardPropsOf<typeof views, "found
           </li>
         ))}
       </ul>
-      {(more > 0 || result.next !== undefined) && (
-        <p className="jira-found-more">{more > 0 ? `and ${more} more` : "and more"}</p>
+      {count !== rows.length && (
+        <p className="jira-found-more">
+          {count === null ? "and more" : `and ${count - rows.length} more`}
+        </p>
       )}
       {failed !== null && <p className="jira-found-failed">{failed}</p>}
     </div>

@@ -412,6 +412,8 @@ export class FakeJira {
           .map((issue) => ({ id: String(id(issue)), errorMessage: issue.failsInBulk })),
       });
     }
+    if (request.method === "POST" && route === "/search/approximate-count")
+      return json(200, { count: this.search(String(body.jql)).length });
     if (request.method === "GET" && route.startsWith("/project/search"))
       return json(200, {
         values: [

@@ -17,6 +17,7 @@ import {
 } from "@matter/sdk/backend";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -32,17 +33,20 @@ import {
   NoIssueTypes,
   NoProjects,
   NoSuchIssue,
+  NoSuchIssueType,
+  NoSuchProject,
   NotConnected,
 } from "./failures.ts";
-import { FIND_PAGE, type Found } from "./find.ts";
-import { groupsOf, matching } from "./inbox.ts";
+import { FIND_PAGE, type FindInput, type Found } from "./find.ts";
+import { askingOf, askingWords, GROUP_NAMES, groupNames, groupsOf, matching } from "./inbox.ts";
 import { atlassian, requests } from "./jira/api.ts";
 import { Http } from "./jira/http.ts";
 import { decodeJira, decodePage, issueOf } from "./jira/wire.ts";
-import type { Issue } from "./model.ts";
+import type { Activity, Issue } from "./model.ts";
 import { makePages, pageMarkdown } from "./page.ts";
 import { commands, issuesService } from "./service.ts";
 import { makeSession } from "./session.ts";
+import { changeEach, namesOf, toBeside } from "./several.ts";
 import { MOST, makeSnapshot, PACE, type Told } from "./snapshot.ts";
 
 export const IssueGluon = Gluons.of("issue");
@@ -56,11 +60,33 @@ const FRESH_MS = 2 * 60 * 1000;
 /** What of the person's list `MOST` cut, until a check says. */
 const NOTHING_CUT = { yours: false, watching: false };
 
-/** An issue as a find answers it; whose it is only where it isn't the person's. */
-const foundOf = (issue: Issue, me: string): Found => ({
+/** Said once where a JQL search came without the person's list beside it. */
+const LIST_LEFT_OUT =
+  "Where each is in the person's list and what it asks of them: a find without jql says.";
+
+/** Whether two names are one, whatever their case. */
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** What an issue that needs the person asks of them, and since when (UTC). */
+const askOf = (asking: Activity) =>
+  `${askingWords(asking)} ${new Date(asking.at).toISOString().slice(0, 16).replace("T", " ")}${
+    asking.words === undefined ? "" : `: ${asking.words.replace(/\s+/g, " ")}`
+  }`;
+
+/** An issue as a find answers it, in its `group` of the person's list, with
+ * what is `asking` for them on it; whose it is only where it isn't theirs. */
+const foundOf = (
+  issue: Issue,
+  me: string,
+  group: string | undefined,
+  asking: Activity | null,
+): Found => ({
   key: issue.key,
   title: issue.title,
   status: issue.status.name,
+  ...(issue.priority === null ? {} : { priority: issue.priority }),
+  ...(group === undefined ? {} : { group }),
+  ...(asking === null ? {} : { asks: askOf(asking) }),
   ...(issue.parent === null ? {} : { parent: `${issue.parent.key} ${issue.parent.title}` }),
   ...(issue.team === null ? {} : { team: issue.team.name }),
   ...(issue.assignee === null
@@ -169,6 +195,12 @@ export default defineQuark({
       yield* session.connection;
       if ((yield* now) - (yield* Ref.get(checkedAt)) > FRESH_MS) yield* checkNow;
       return yield* snapshot.shown;
+    });
+
+    /** Whether the snapshot is the list as Jira had it within the pace. */
+    const isFresh = Effect.gen(function* () {
+      if ((yield* now) - (yield* Ref.get(checkedAt)) > FRESH_MS) return false;
+      return (yield* loaded.get) && (yield* failure.get) === null;
     });
 
     const groupsNow = Effect.gen(function* () {
@@ -302,7 +334,7 @@ export default defineQuark({
     const placeIn = (project: string, type: string | undefined) =>
       Effect.gen(function* () {
         if (type !== undefined) return { project, type };
-        const types = yield* listTypes(project);
+        const types = makeable(yield* typesIn(project));
         const chosen = types.find((each) => each === "Task") ?? types[0];
         if (chosen === undefined) return yield* new NoIssueTypes({ project });
         return { project, type: chosen };
@@ -324,11 +356,46 @@ export default defineQuark({
         }),
       ),
     });
-    const listTypes = (project: string) =>
+    const readTypes = (project: string) =>
       Effect.gen(function* () {
         const raw = yield* session.ask(requests.issueTypes(project));
         const answer = yield* decodeJira(IssueTypesAnswer, raw, `the issue types in ${project}`);
-        return answer.issueTypes.filter((each) => each.subtask !== true).map((each) => each.name);
+        return answer.issueTypes;
+      });
+    const makeable = (types: (typeof IssueTypesAnswer.Type)["issueTypes"]) =>
+      types.filter((each) => each.subtask !== true).map((each) => each.name);
+    const listTypes = (project: string) => Effect.map(readTypes(project), makeable);
+
+    /** The types of a project a new issue names; where Jira says there is no
+     * such project, it is refused with the ones there are. */
+    const typesIn = (project: string) =>
+      readTypes(project).pipe(
+        Effect.catchTag("JIRA_REFUSED", (refusal) =>
+          Effect.gen(function* () {
+            if (!("status" in refusal) || (refusal.status !== 400 && refusal.status !== 404))
+              return yield* Effect.fail(refusal);
+            const projects = yield* listProjects;
+            if (projects.length === 0 || projects.some(({ key }) => isSame(key, project)))
+              return yield* Effect.fail(refusal);
+            return yield* new NoSuchProject({
+              project,
+              projects: projects.map(({ key, name }) => `${key} (${name})`),
+            });
+          }),
+        ),
+      );
+
+    /** Why Jira refused a new issue in `project` as a `type`: one of them
+     * isn't there, said with those that are, or Jira's own words. */
+    const refusedIn = <E>({ project, type }: { project: string; type: string }, refusal: E) =>
+      Effect.gen(function* () {
+        const read = yield* Effect.result(typesIn(project));
+        if (read._tag === "Failure")
+          return read.failure._tag === "NO_SUCH_PROJECT" ? read.failure : refusal;
+        const types = read.success;
+        return types.length === 0 || types.some(({ name }) => isSame(name, type))
+          ? refusal
+          : new NoSuchIssueType({ project, type, types: makeable(types) });
       });
 
     const CreatedIssueAnswer = Schema.Struct({ key: Schema.NonEmptyString });
@@ -341,17 +408,25 @@ export default defineQuark({
       Effect.gen(function* () {
         const place = yield* placeFor(input);
         const person = yield* me;
-        const raw = yield* session.ask(
-          requests.create({
-            project: { key: place.project },
-            issuetype: { name: place.type },
-            summary: input.title.trim(),
-            assignee: { accountId: person.accountId },
-            ...(input.description === undefined || input.description.trim() === ""
-              ? {}
-              : { description: markdownToAdf(input.description) }),
-          }),
-        );
+        const raw = yield* session
+          .ask(
+            requests.create({
+              project: { key: place.project },
+              issuetype: { name: place.type },
+              summary: input.title.trim(),
+              assignee: { accountId: person.accountId },
+              ...(input.description === undefined || input.description.trim() === ""
+                ? {}
+                : { description: markdownToAdf(input.description) }),
+            }),
+          )
+          .pipe(
+            Effect.catchTag("JIRA_REFUSED", (refusal) =>
+              "status" in refusal && refusal.status === 400
+                ? Effect.flatMap(refusedIn(place, refusal), (why) => Effect.fail(why))
+                : Effect.fail(refusal),
+            ),
+          );
         const answer = yield* decodeJira(CreatedIssueAnswer, raw, "the new issue");
         yield* made.set(place);
         yield* look([answer.key]);
@@ -407,8 +482,35 @@ export default defineQuark({
         return pageMarkdown(read, yield* comments);
       });
 
+    const CountAnswer = Schema.Struct({ count: Schema.Finite });
+    /** How many issues `jql` finds, where Jira says. */
+    const countOf = (jql: string) =>
+      Effect.option(
+        Effect.flatMap(session.ask(requests.count(jql)), (raw) =>
+          decodeJira(CountAnswer, raw, "how many there are"),
+        ),
+      );
+
+    /** The issues as a find answers them: each where the person's list has it. */
+    const rowsOf = (found: readonly Issue[], me: string) =>
+      Effect.gen(function* () {
+        const names = groupNames(yield* groupsNow);
+        const happened = yield* activity.get;
+        const keeps = yield* kept.get;
+        return found.map((issue) => {
+          const group = names.get(issue.key);
+          const needsYou = group === GROUP_NAMES.needsYou;
+          return foundOf(
+            issue,
+            me,
+            group,
+            needsYou ? askingOf(issue, happened[issue.key], keeps) : null,
+          );
+        });
+      });
+
     /** Your issues by words, or the site's by JQL, a page at a time. */
-    const find = (input: { words?: string; jql?: string; next?: string }) =>
+    const find = (input: FindInput) =>
       Effect.gen(function* () {
         const connected = yield* session.connection;
         if (input.jql !== undefined) {
@@ -417,6 +519,7 @@ export default defineQuark({
               requests.search({
                 jql: input.jql,
                 fields: snapshot.fieldsFor(connected),
+                expand: "transitions",
                 max: FIND_PAGE,
                 next: input.next,
               }),
@@ -425,10 +528,23 @@ export default defineQuark({
           );
           const found = answer.issues.flatMap((raw) => issueOf(raw, connected.fields) ?? []);
           for (const issue of found) yield* snapshot.remember(issue);
-          return {
-            issues: found.map((issue) => foundOf(issue, connected.me.accountId)),
-            ...(answer.nextPageToken ? { next: answer.nextPageToken } : {}),
-          };
+          const more = answer.nextPageToken ? { next: answer.nextPageToken } : {};
+          const count =
+            input.next !== undefined
+              ? undefined
+              : more.next === undefined
+                ? found.length
+                : Option.getOrUndefined(yield* countOf(input.jql))?.count;
+          const total = count === undefined ? {} : { total: count };
+          // It waits for its own search alone: the list isn't read for it.
+          if (found.length > 0 && !(yield* isFresh))
+            return {
+              ...total,
+              issues: found.map((issue) => foundOf(issue, connected.me.accountId, undefined, null)),
+              leftOut: LIST_LEFT_OUT,
+              ...more,
+            };
+          return { ...total, issues: yield* rowsOf(found, connected.me.accountId), ...more };
         }
         const shown = yield* fresh;
         const groups = yield* groupsNow;
@@ -445,7 +561,8 @@ export default defineQuark({
           ...(watching && input.words !== undefined ? ["the issues the person watches"] : []),
         ];
         return {
-          issues: page.map((issue) => foundOf(issue, connected.me.accountId)),
+          ...(from === 0 ? { total: ordered.length } : {}),
+          issues: yield* rowsOf(page, connected.me.accountId),
           ...(from + FIND_PAGE < ordered.length
             ? { next: String(from + FIND_PAGE) }
             : partly.length > 0
@@ -531,15 +648,23 @@ export default defineQuark({
             yield* attach(key);
             return `Commented on ${key}.`;
           }),
-          moveIssue: Effect.fn(function* ({ key, to }) {
-            const target = yield* changes.move([key], to, true, forked);
-            yield* attach(key);
-            return `Moved ${key} to ${target}.`;
-          }),
-          assignIssue: Effect.fn(function* ({ key, to }) {
-            yield* changes.assign([key], to === "me" ? yield* me : null, true, forked);
-            yield* attach(key);
-            return to === "me" ? `Assigned ${key} to the person.` : `Unassigned ${key}.`;
+          moveIssue: ({ keys, to }) =>
+            changeEach(keys, (key) =>
+              Effect.gen(function* () {
+                const target = yield* changes.move([key], to, true, forked);
+                yield* attach(key);
+                return `Moved ${key} to ${target}.`;
+              }),
+            ),
+          assignIssue: Effect.fn(function* ({ keys, to }) {
+            const person = to === "me" ? yield* me : null;
+            return yield* changeEach(keys, (key) =>
+              Effect.gen(function* () {
+                yield* changes.assign([key], person, true, forked);
+                yield* attach(key);
+                return to === "me" ? `Assigned ${key} to the person.` : `Unassigned ${key}.`;
+              }),
+            );
           }),
           editIssue: Effect.fn(function* ({ key, title, description }) {
             if (description !== undefined) {
@@ -557,20 +682,24 @@ export default defineQuark({
             yield* attach(key);
             return `Edited ${key}${title === undefined ? "" : "'s title"}${title !== undefined && description !== undefined ? " and" : ""}${description === undefined ? "" : `${title === undefined ? "'s" : ""} description`}.`;
           }),
-          snoozeIssue: Effect.fn(function* ({ key, until }) {
-            yield* known(key);
-            yield* Effect.orDie(snooze([key], Date.parse(until)));
-            yield* attach(key);
-            return `Snoozed ${key} until ${new Date(Date.parse(until)).toISOString()}.`;
+          // Kept by the quark alone: one it doesn't know fails the call before
+          // any is changed.
+          snoozeIssue: Effect.fn(function* ({ keys, until }) {
+            yield* Effect.forEach(keys, known);
+            yield* Effect.orDie(snooze(keys, Date.parse(until)));
+            yield* Effect.forEach(keys, attach);
+            return `Snoozed ${keys.join(", ")} until ${new Date(Date.parse(until)).toISOString()}.`;
           }),
-          wakeIssue: Effect.fn(function* ({ key }) {
-            yield* Effect.orDie(wake([key]));
-            return `Woke ${key}.`;
+          wakeIssue: Effect.fn(function* ({ keys }) {
+            yield* Effect.orDie(wake(keys));
+            return `Woke ${keys.join(", ")}.`;
           }),
-          setUpNext: Effect.fn(function* ({ key, on }) {
-            yield* known(key);
-            yield* Effect.orDie(upNext([key], on));
-            return on ? `Put ${key} up next.` : `Put ${key} back in Backlog.`;
+          setUpNext: Effect.fn(function* ({ keys, on }) {
+            yield* Effect.forEach(keys, known);
+            yield* Effect.orDie(upNext(keys, on));
+            return on
+              ? `Put ${keys.join(", ")} up next.`
+              : `Put ${keys.join(", ")} back in Backlog.`;
           }),
           openIssue: Effect.fn(function* ({ key }) {
             yield* session.connection;
@@ -605,23 +734,24 @@ export default defineQuark({
               ),
             commentOnIssue: ({ key, markdown }) =>
               Effect.succeed(callLine`Comment on ${key}: ${markdown}`),
-            moveIssue: ({ key, to }) => Effect.succeed(callLine`Move ${key} to ${to}`),
-            assignIssue: ({ key, to }) =>
+            moveIssue: ({ keys, to }) =>
+              Effect.succeed(callLine`Move ${namesOf(keys)} to ${toBeside(keys, to)}`),
+            assignIssue: ({ keys, to }) =>
               to === "me"
-                ? Effect.succeed(callLine`Assign ${key} to you`)
-                : Effect.succeed(callLine`Unassign ${key}`),
+                ? Effect.succeed(callLine`Assign ${namesOf(keys)} to you`)
+                : Effect.succeed(callLine`Unassign ${namesOf(keys)}`),
             editIssue: ({ key, title, description }) =>
               title !== undefined
                 ? Effect.succeed(callLine`Rename ${key} to ${title}`)
                 : description !== undefined && description.trim() === ""
                   ? Effect.succeed(callLine`Clear ${key}'s description`)
                   : Effect.succeed(callLine`Rewrite ${key}'s description`),
-            snoozeIssue: ({ key }) => Effect.succeed(callLine`Snooze ${key}`),
-            wakeIssue: ({ key }) => Effect.succeed(callLine`Wake ${key}`),
-            setUpNext: ({ key, on }) =>
+            snoozeIssue: ({ keys }) => Effect.succeed(callLine`Snooze ${namesOf(keys)}`),
+            wakeIssue: ({ keys }) => Effect.succeed(callLine`Wake ${namesOf(keys)}`),
+            setUpNext: ({ keys, on }) =>
               on
-                ? Effect.succeed(callLine`Put ${key} up next`)
-                : Effect.succeed(callLine`Put ${key} back in Backlog`),
+                ? Effect.succeed(callLine`Put ${namesOf(keys)} up next`)
+                : Effect.succeed(callLine`Put ${namesOf(keys)} back in Backlog`),
           },
         },
       ),
