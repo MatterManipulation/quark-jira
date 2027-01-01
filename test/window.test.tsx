@@ -317,6 +317,31 @@ test("the find card draws eight rows at most and says how many more", async () =
   expect(called).toEqual([{ name: "open_issue", input: { key: "WEB-1" } }]);
 });
 
+test("the find card counts what is left only where it is known", async () => {
+  const issues = Array.from({ length: 25 }, (_, at) => ({
+    key: `WEB-${at + 1}`,
+    title: `Issue ${at + 1}`,
+    status: "To Do",
+  }));
+  const left = async (result: { total?: number; next?: string }) => {
+    const { container } = await draw(
+      <FoundCard
+        input={{}}
+        result={{ issues, ...result }}
+        caller={{ kind: "outside" } as never}
+        callTool={async () => ({ content: [] })}
+        client={testClient()}
+      />,
+    );
+    return container.querySelector(".jira-found-more")?.textContent;
+  };
+  // A later page carries no total; Jira's estimate may be under what came.
+  expect(await left({ next: "50" })).toBe("and more");
+  expect(await left({ total: 10, next: "25" })).toBe("and more");
+  expect(await left({ total: 90, next: "25" })).toBe("and 82 more");
+  expect(await left({ total: 10 })).toBe("and 17 more");
+});
+
 test("a description draws every node kind Jira documents, its attached picture read through the quark", async () => {
   const doc = adfOf(EVERY_NODE);
   if (doc === null) throw new Error("The fixture is a document");

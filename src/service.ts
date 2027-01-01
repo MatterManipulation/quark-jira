@@ -152,6 +152,9 @@ const Until = Schema.String.annotate({
 
 const Answer = Schema.String;
 
+/** How long a change to several issues may take, one after another. */
+const SEVERAL_TIMEOUT = "5 minutes";
+
 const assignTo = Schema.Literals(["me", "nobody"]).annotate({
   description: "me, or nobody to unassign it.",
 });
@@ -298,12 +301,13 @@ export const issuesService = defineService("issues", {
     input: {
       keys: SeveralKeys,
       to: Schema.String.annotate({
-        description: "The status to move it to, or the move's name, as read_issue lists them.",
+        description: "The status to move them to, or the move's name, as read_issue lists them.",
       }),
     },
     output: Answer,
     errors: [...asking, MoveNotAllowed],
     permission: "change",
+    timeout: SEVERAL_TIMEOUT,
     tool: {
       title: "Move Jira issues",
       description:
@@ -317,6 +321,7 @@ export const issuesService = defineService("issues", {
     output: Answer,
     errors: asking,
     permission: "change",
+    timeout: SEVERAL_TIMEOUT,
     tool: {
       title: "Assign Jira issues",
       description: "Assigns issues to the person, or unassigns them.",

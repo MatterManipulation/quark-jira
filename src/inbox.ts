@@ -36,7 +36,7 @@ export interface Groups {
 }
 
 /** Each group by the name the window gives it. */
-const GROUP_NAMES: Readonly<Record<keyof Groups, string>> = {
+export const GROUP_NAMES: Readonly<Record<keyof Groups, string>> = {
   needsYou: "Needs you",
   inProgress: "In progress",
   upNext: "Up next",

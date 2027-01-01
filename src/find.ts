@@ -4,8 +4,9 @@
 import * as Schema from "effect/Schema";
 
 export const FIND_PAGE = 25;
-/** The most one find answers, which is the most Jira gives a page of. */
-export const FIND_MOST = 100;
+/** The most one find answers: with every title as long as Jira takes, and its
+ * parent's, still under the 64 KB Matter lets an answer and its card hold. */
+export const FIND_MOST = 35;
 
 export const FindInput = Schema.Struct({
   words: Schema.optionalKey(

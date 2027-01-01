@@ -1,11 +1,12 @@
 // An agent's change to several issues in one call: how the line the person
 // approves names each of them, and what the answer says of each.
+import { QUARK_LIMITS } from "@matter/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { IssueKey } from "./model.ts";
 
 /** The most issues one call changes, as many as Matter shows under it, and the
- * most their names take in the line the person approves, cut at 120. */
+ * most their names take in the line the person approves. */
 const MOST_KEYS = 10;
 const MOST_NAMES = 80;
 
@@ -18,9 +19,18 @@ export const namesOf = (keys: readonly string[]): string =>
     })
     .join(", ");
 
+/** A move's `to` in the line the person approves, cut short where the line has
+ * no room for it beside every key. */
+export const toBeside = (keys: readonly string[], to: string): string => {
+  const room = QUARK_LIMITS.describedMax - "Move  to ".length - namesOf(keys).length;
+  const chars = [...to];
+  return chars.length <= room ? to : `${chars.slice(0, room - 1).join("")}…`;
+};
+
 export const SeveralKeys = Schema.Array(IssueKey).check(
   Schema.isMinLength(1),
   Schema.isMaxLength(MOST_KEYS),
+  Schema.makeFilter((keys) => new Set(keys).size === keys.length || "Name each issue once."),
   Schema.makeFilter(
     (keys) =>
       namesOf(keys).length <= MOST_NAMES ||
@@ -28,35 +38,41 @@ export const SeveralKeys = Schema.Array(IssueKey).check(
   ),
 );
 
-/** What a failure about one issue is; any other (Jira can't be reached, the
- * token is refused) would meet the rest too. */
-const OF_ONE = new Set(["NO_SUCH_ISSUE", "MOVE_NOT_ALLOWED", "JIRA_REFUSED"]);
-
 interface Failure {
   readonly _tag: string;
+  readonly status?: number;
   readonly message: string;
   readonly guidance?: string;
   readonly agentGuidance?: string;
 }
 
+/** Whether a failure is about its one issue; any other (Jira can't be reached
+ * or is down, the person may not) would meet the rest too. */
+const isOfOne = ({ _tag, status }: Failure) =>
+  _tag === "NO_SUCH_ISSUE" ||
+  _tag === "MOVE_NOT_ALLOWED" ||
+  (_tag === "JIRA_REFUSED" && (status === 400 || status === 404));
+
 /** Changes `keys` one after another, and answers a line for each: what was
- * done, or that it wasn't and why, or where it stopped. Where nothing was done
- * and one reason says it all, it fails with that. */
+ * done, or that it wasn't and why, or where it stopped. Stopped with nothing
+ * done, it fails with the reason. */
 export const changeEach = <E extends Failure, R>(
   keys: readonly string[],
   change: (key: string) => Effect.Effect<string, E, R>,
 ): Effect.Effect<string, E, R> =>
   Effect.gen(function* () {
     const lines: string[] = [];
+    let isAnyDone = false;
     for (const [at, key] of keys.entries()) {
       const ran = yield* Effect.result(change(key));
       if (ran._tag === "Success") {
         lines.push(ran.success);
+        isAnyDone = true;
         continue;
       }
       const { failure } = ran;
-      const ofOne = OF_ONE.has(failure._tag);
-      if (keys.length === 1 || (lines.length === 0 && !ofOne)) return yield* Effect.fail(failure);
+      const ofOne = isOfOne(failure);
+      if (keys.length === 1 || (!isAnyDone && !ofOne)) return yield* Effect.fail(failure);
       const next = failure.agentGuidance ?? failure.guidance;
       const why = `${key}: ${failure.message}${next === undefined ? "" : ` ${next}`}`;
       // Cut off on its way, a change may have reached Jira.

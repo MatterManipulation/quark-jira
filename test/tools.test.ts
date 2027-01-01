@@ -153,7 +153,7 @@ it.effect("JQL runs on the site as written, a page of 25 at a time", () =>
     // All of them at once, where asked.
     const all = yield* quark.agent.call(issuesService.findIssues, {
       jql: 'text ~ "old coupon"',
-      most: 100,
+      most: 35,
     });
     expect(all.issues).toHaveLength(30);
     expect(all.next).toBeUndefined();
@@ -307,6 +307,76 @@ it.effect("a change Jira stops taking says which were done and which it never tr
   }),
 );
 
+it.effect("the same issue twice is refused before anything changes", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    const twice = yield* Effect.exit(
+      quark.agent.call(issuesService.assignIssue, { keys: ["WEB-240", "WEB-240"], to: "nobody" }),
+    );
+    expect(twice._tag).toBe("Failure");
+    expect(JSON.stringify(twice)).toContain("Name each issue once.");
+    expect(site.issue("WEB-240").assignee).toBe(ME.accountId);
+  }),
+);
+
+it.effect("a refusal about the site or the person stops there; one about an issue doesn't", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    const keys = ["WEB-221", "WEB-230", "WEB-231"];
+    for (const status of [503, 403]) {
+      let asked = 0;
+      site.override = (request) =>
+        request.url.endsWith("/assignee") && ++asked > 1 ? json(status, {}) : undefined;
+      expect(yield* quark.agent.call(issuesService.assignIssue, { keys, to: "nobody" })).toBe(
+        `Unassigned WEB-221.\nStopped at WEB-230: Jira refused this (${status}).\nNot tried: WEB-231.`,
+      );
+      expect(asked).toBe(2);
+      // With nothing done, the call fails, whatever was refused before it.
+      asked = 0;
+      site.override = (request) =>
+        request.url.endsWith("/assignee") ? json(++asked === 1 ? 400 : status, {}) : undefined;
+      const failed = yield* Effect.flip(
+        quark.agent.call(issuesService.assignIssue, { keys, to: "nobody" }),
+      );
+      expect(failed).toMatchObject({ _tag: "JIRA_REFUSED", status });
+      expect(asked).toBe(2);
+    }
+  }),
+);
+
+it.effect("only an issue that needs the person asks something of them, on one line", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    site.issue("WEB-221").comments.push({
+      id: "901",
+      author: SAM.accountId,
+      created: site.time,
+      body: doc("Is the cache\nper   basket?"),
+    });
+    site.issue("WEB-221").updated = site.time + 1000;
+    yield* quark.call(issuesService.refresh);
+    const row = (words: string) =>
+      Effect.map(quark.agent.call(issuesService.findIssues, { words }), ({ issues }) => issues[0]);
+    expect((yield* row("price breakdown"))?.asks).toBe(
+      "Sam Carter commented 2026-11-16 10:00: Is the cache per basket?",
+    );
+    yield* quark.agent.call(issuesService.snoozeIssue, {
+      keys: ["WEB-214"],
+      until: "2026-11-17T09:00:00Z",
+    });
+    const snoozed = yield* row("payment page");
+    expect(snoozed).toMatchObject({ key: "WEB-214", group: "Snoozed" });
+    expect(snoozed).not.toHaveProperty("asks");
+    yield* quark.agent.call(issuesService.wakeIssue, { keys: ["WEB-214"] });
+    site.issue("WEB-214").assignee = SAM.accountId;
+    site.issue("WEB-214").updated = site.time + 1000;
+    yield* quark.call(issuesService.refresh);
+    const theirs = yield* row("payment page");
+    expect(theirs).toMatchObject({ key: "WEB-214", group: "Watching" });
+    expect(theirs).not.toHaveProperty("asks");
+  }),
+);
+
 it.effect("an issue nobody can see says to find it first", () =>
   Effect.gen(function* () {
     const { quark } = yield* connected({ permissions: both });
@@ -360,6 +430,14 @@ it.effect("each change says itself in a line before the person approves it", () 
         to: "In Progress",
       }),
     ).toBe("Move WEB-1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, OPS-12 to In Progress");
+    // A long status gives way, never a key.
+    const long = Array.from({ length: 9 }, (_, at) => `PLATFORM-${1001 + at}`);
+    const line = yield* quark.agent.describe(issuesService.moveIssue, {
+      keys: [...long, "BILLING-2001"],
+      to: "Waiting for Customer Confirmation (QA)",
+    });
+    expect(line).toMatch(/^Move PLATFORM-1001, 1002, .*, 1009, BILLING-2001 to Waiting for .+…$/);
+    expect(line).toHaveLength(120);
   }),
 );
 

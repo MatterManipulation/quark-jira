@@ -63,18 +63,31 @@ describe("issue creation choices and defaults", () => {
           _tag: "NO_SUCH_PROJECT",
           guidance: "Those last worked in: WEB (Web), OPS (Operations).",
         });
-        // Where both are there, Jira's own words say why.
-        site.override = refusing;
-        const other = yield* Effect.flip(
-          quark.agent.call(issuesService.createIssue, {
-            title: "Check",
-            project: "WEB",
-            type: "Bug",
-          }),
+        // The same with no type given, which its types are read for first.
+        const untyped = yield* Effect.flip(
+          quark.agent.call(issuesService.createIssue, { title: "Check", project: "NOPE" }),
         );
-        expect(other).toMatchObject({
+        expect(untyped).toMatchObject({ _tag: "NO_SUCH_PROJECT" });
+        const refusal = (project: string, type: string) =>
+          Effect.flip(
+            quark.agent.call(issuesService.createIssue, { title: "Check", project, type }),
+          );
+        const own = { _tag: "JIRA_REFUSED", message: "Specify a valid issue type." };
+        // Where both are there, whatever their case, Jira's own words say why.
+        site.override = refusing;
+        for (const type of ["Bug", "bug", "Sub-task"])
+          expect(yield* refusal("WEB", type)).toMatchObject(own);
+        // Types that couldn't be read for another reason explain nothing.
+        site.override = (req) => (req.url.includes("/createmeta/") ? json(503, {}) : refusing(req));
+        expect(yield* refusal("OLD", "Task")).toMatchObject(own);
+        // Nor is a refusal that isn't a 400 about the project or the type.
+        site.override = (req) =>
+          req.method === "POST" && req.url.endsWith("/rest/api/3/issue")
+            ? json(503, {})
+            : undefined;
+        expect(yield* refusal("WEB", "MissingType")).toMatchObject({
           _tag: "JIRA_REFUSED",
-          message: "Specify a valid issue type.",
+          status: 503,
         });
       }),
   );

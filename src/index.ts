@@ -37,7 +37,7 @@ import {
   NoSuchProject,
 } from "./failures.ts";
 import { FIND_PAGE, type FindInput, type Found } from "./find.ts";
-import { askingOf, askingWords, groupNames, groupsOf, matching } from "./inbox.ts";
+import { askingOf, askingWords, GROUP_NAMES, groupNames, groupsOf, matching } from "./inbox.ts";
 import { atlassian, requests } from "./jira/api.ts";
 import { Http } from "./jira/http.ts";
 import { decodeJira, decodePage, issueOf } from "./jira/wire.ts";
@@ -45,7 +45,7 @@ import type { Activity, Issue } from "./model.ts";
 import { makePages, pageMarkdown } from "./page.ts";
 import { commands, issuesService } from "./service.ts";
 import { makeSession } from "./session.ts";
-import { changeEach, namesOf } from "./several.ts";
+import { changeEach, namesOf, toBeside } from "./several.ts";
 import { makeSnapshot, PACE, type Told } from "./snapshot.ts";
 
 export const IssueGluon = Gluons.of("issue");
@@ -60,10 +60,13 @@ const FRESH_MS = 2 * 60 * 1000;
 const LIST_LEFT_OUT =
   "Where each is in the person's list and what it asks of them: a find without jql says.";
 
+/** Whether two names are one, whatever their case. */
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** What an issue that needs the person asks of them, and since when (UTC). */
 const askOf = (asking: Activity) =>
   `${askingWords(asking)} ${new Date(asking.at).toISOString().slice(0, 16).replace("T", " ")}${
-    asking.words === undefined ? "" : `: ${asking.words}`
+    asking.words === undefined ? "" : `: ${asking.words.replace(/\s+/g, " ")}`
   }`;
 
 /** An issue as a find answers it, in its `group` of the person's list, with
@@ -310,7 +313,7 @@ export default defineQuark({
     const placeIn = (project: string, type: string | undefined) =>
       Effect.gen(function* () {
         if (type !== undefined) return { project, type };
-        const types = yield* listTypes(project);
+        const types = makeable(yield* typesIn(project));
         const chosen = types.find((each) => each === "Task") ?? types[0];
         if (chosen === undefined) return yield* new NoIssueTypes({ project });
         return { project, type: chosen };
@@ -332,30 +335,46 @@ export default defineQuark({
         }),
       ),
     });
-    const listTypes = (project: string) =>
+    const readTypes = (project: string) =>
       Effect.gen(function* () {
         const raw = yield* session.ask(requests.issueTypes(project));
         const answer = yield* decodeJira(IssueTypesAnswer, raw, `the issue types in ${project}`);
-        return answer.issueTypes.filter((each) => each.subtask !== true).map((each) => each.name);
+        return answer.issueTypes;
       });
+    const makeable = (types: (typeof IssueTypesAnswer.Type)["issueTypes"]) =>
+      types.filter((each) => each.subtask !== true).map((each) => each.name);
+    const listTypes = (project: string) => Effect.map(readTypes(project), makeable);
+
+    /** The types of a project a new issue names; where Jira says there is no
+     * such project, it is refused with the ones there are. */
+    const typesIn = (project: string) =>
+      readTypes(project).pipe(
+        Effect.catchTag("JIRA_REFUSED", (refusal) =>
+          Effect.gen(function* () {
+            if (!("status" in refusal) || (refusal.status !== 400 && refusal.status !== 404))
+              return yield* Effect.fail(refusal);
+            const projects = yield* listProjects;
+            if (projects.length === 0 || projects.some(({ key }) => isSame(key, project)))
+              return yield* Effect.fail(refusal);
+            return yield* new NoSuchProject({
+              project,
+              projects: projects.map(({ key, name }) => `${key} (${name})`),
+            });
+          }),
+        ),
+      );
 
     /** Why Jira refused a new issue in `project` as a `type`: one of them
      * isn't there, said with those that are, or Jira's own words. */
     const refusedIn = <E>({ project, type }: { project: string; type: string }, refusal: E) =>
       Effect.gen(function* () {
-        const types = yield* Effect.option(listTypes(project));
-        if (types._tag === "Some")
-          return types.value.length === 0 || types.value.includes(type)
-            ? refusal
-            : new NoSuchIssueType({ project, type, types: types.value });
-        const projects = yield* Effect.option(listProjects);
-        const there = projects._tag === "None" ? [] : projects.value;
-        return there.length === 0 || there.some(({ key }) => key === project)
+        const read = yield* Effect.result(typesIn(project));
+        if (read._tag === "Failure")
+          return read.failure._tag === "NO_SUCH_PROJECT" ? read.failure : refusal;
+        const types = read.success;
+        return types.length === 0 || types.some(({ name }) => isSame(name, type))
           ? refusal
-          : new NoSuchProject({
-              project,
-              projects: there.map(({ key, name }) => `${key} (${name})`),
-            });
+          : new NoSuchIssueType({ project, type, types: makeable(types) });
       });
 
     const CreatedIssueAnswer = Schema.Struct({ key: Schema.NonEmptyString });
@@ -382,7 +401,9 @@ export default defineQuark({
           )
           .pipe(
             Effect.catchTag("JIRA_REFUSED", (refusal) =>
-              Effect.flatMap(refusedIn(place, refusal), (why) => Effect.fail(why)),
+              "status" in refusal && refusal.status === 400
+                ? Effect.flatMap(refusedIn(place, refusal), (why) => Effect.fail(why))
+                : Effect.fail(refusal),
             ),
           );
         const answer = yield* decodeJira(CreatedIssueAnswer, raw, "the new issue");
@@ -453,9 +474,16 @@ export default defineQuark({
         const names = groupNames(yield* groupsNow);
         const happened = yield* activity.get;
         const keeps = yield* kept.get;
-        return found.map((issue) =>
-          foundOf(issue, me, names.get(issue.key), askingOf(issue, happened[issue.key], keeps)),
-        );
+        return found.map((issue) => {
+          const group = names.get(issue.key);
+          const needsYou = group === GROUP_NAMES.needsYou;
+          return foundOf(
+            issue,
+            me,
+            group,
+            needsYou ? askingOf(issue, happened[issue.key], keeps) : null,
+          );
+        });
       });
 
     /** Your issues by words, or the site's by JQL, a page at a time. */
@@ -671,7 +699,8 @@ export default defineQuark({
               ),
             commentOnIssue: ({ key, markdown }) =>
               Effect.succeed(callLine`Comment on ${key}: ${markdown}`),
-            moveIssue: ({ keys, to }) => Effect.succeed(callLine`Move ${namesOf(keys)} to ${to}`),
+            moveIssue: ({ keys, to }) =>
+              Effect.succeed(callLine`Move ${namesOf(keys)} to ${toBeside(keys, to)}`),
             assignIssue: ({ keys, to }) =>
               to === "me"
                 ? Effect.succeed(callLine`Assign ${namesOf(keys)} to you`)
