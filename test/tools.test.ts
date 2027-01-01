@@ -2,8 +2,8 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { IssueGluon } from "../src/index.ts";
 import { issuesService } from "../src/service.ts";
-import { doc, ME, SAM, SITE } from "./fake-jira.ts";
-import { connected } from "./support.ts";
+import { doc, json, ME, SAM, SITE } from "./fake-jira.ts";
+import { advance, connected } from "./support.ts";
 
 const both = { read: true, change: true };
 const gluon = (key: string) => ({ gluon: { kind: "issue", id: key } });
@@ -59,12 +59,26 @@ it.effect(
         key: "WEB-214",
         title: "Payment page shows the wrong total after a coupon",
         status: "In Review",
+        priority: "High",
+        group: "Needs you",
+        asks: "Sam Carter commented 2026-11-16 09:00: The total is still off by the coupon's tax. Can you check the rounding?",
         parent: "WEB-200 Checkout redesign",
         team: "Web Platform",
       });
+      expect(byParent.issues.map((each) => each.group)).toEqual([
+        "Needs you",
+        "In progress",
+        "Up next",
+        "In progress",
+      ]);
+      expect(byParent.total).toBe(4);
       // Whose an issue is shows only where it isn't the person's.
       const watched = yield* quark.agent.call(issuesService.findIssues, { words: "analytics" });
-      expect(watched.issues[0]).toMatchObject({ key: "WEB-250", assignee: "Sam Carter" });
+      expect(watched.issues[0]).toMatchObject({
+        key: "WEB-250",
+        assignee: "Sam Carter",
+        group: "Watching",
+      });
       const byTeam = yield* quark.agent.call(issuesService.findIssues, { words: "operations" });
       expect(byTeam.issues.map((each) => each.key)).toEqual(["OPS-12"]);
       const yours = yield* quark.agent.call(issuesService.findIssues, {});
@@ -78,6 +92,16 @@ it.effect(
         "WEB-180",
       ]);
       expect(yours.next).toBeUndefined();
+      const some = yield* quark.agent.call(issuesService.findIssues, { most: 3 });
+      expect(some.issues).toHaveLength(3);
+      expect(some).toMatchObject({ total: 7, next: "3" });
+      const rest = yield* quark.agent.call(issuesService.findIssues, { most: 10, next: "3" });
+      expect(rest.issues.map((each) => each.key)).toEqual([
+        "WEB-230",
+        "WEB-231",
+        "WEB-240",
+        "WEB-180",
+      ]);
     }),
 );
 
@@ -92,13 +116,51 @@ it.effect("JQL runs on the site as written, a page of 25 at a time", () =>
       });
     const first = yield* quark.agent.call(issuesService.findIssues, { jql: 'text ~ "old coupon"' });
     expect(first.issues).toHaveLength(25);
-    expect(first.next).toBe("25");
+    expect(first).toMatchObject({ total: 30, next: "25" });
     const second = yield* quark.agent.call(issuesService.findIssues, {
       jql: 'text ~ "old coupon"',
       next: "25",
     });
     expect(second.issues).toHaveLength(5);
     expect(second.next).toBeUndefined();
+    // One the person's list holds says where, whatever found it.
+    const held = yield* quark.agent.call(issuesService.findIssues, {
+      jql: 'text ~ "payment page"',
+    });
+    expect(held).toMatchObject({ total: 1, issues: [{ key: "WEB-214", group: "Needs you" }] });
+    // As the list is now, though the quark's own next check is a while off: it
+    // waits longer after one Jira refused.
+    site.failNext = [503];
+    yield* advance(site, 2 * 60_000);
+    yield* quark.until(issuesService.failure, (failure) => failure !== null);
+    site.issue("WEB-221").comments.push({
+      id: "901",
+      author: SAM.accountId,
+      created: site.time,
+      body: doc("Is the cache per basket?"),
+    });
+    site.issue("WEB-221").updated = site.time;
+    yield* advance(site, 2.5 * 60_000);
+    const asked = yield* quark.agent.call(issuesService.findIssues, { jql: "key in (WEB-221)" });
+    expect(asked.issues[0]).toMatchObject({
+      group: "Needs you",
+      asks: "Sam Carter commented 2026-11-16 10:02: Is the cache per basket?",
+    });
+    // All of them at once, where asked.
+    const all = yield* quark.agent.call(issuesService.findIssues, {
+      jql: 'text ~ "old coupon"',
+      most: 100,
+    });
+    expect(all.issues).toHaveLength(30);
+    expect(all.next).toBeUndefined();
+    // A site that won't count still answers what it found.
+    site.override = (request) =>
+      request.url.endsWith("/search/approximate-count") ? json(400, {}) : undefined;
+    const uncounted = yield* quark.agent.call(issuesService.findIssues, {
+      jql: 'text ~ "old coupon"',
+    });
+    expect(uncounted.issues).toHaveLength(25);
+    expect(uncounted.total).toBeUndefined();
   }),
 );
 
@@ -109,7 +171,7 @@ it.effect("an issue a JQL search finds keeps its moves, in the list and for the 
     const listed = (yield* quark.read(issuesService.issues)).find(({ key }) => key === "WEB-221");
     expect(listed?.moves.map(({ to }) => to.name)).toEqual(["In Review", "Done", "To Do"]);
     expect(
-      yield* quark.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "In Review" }),
+      yield* quark.agent.call(issuesService.moveIssue, { keys: ["WEB-221"], to: "In Review" }),
     ).toBe("Moved WEB-221 to In Review.");
   }),
 );
@@ -120,11 +182,11 @@ it.effect(
     Effect.gen(function* () {
       const { quark, site, recorded } = yield* connected({ permissions: both });
       expect(
-        yield* quark.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "in review" }),
+        yield* quark.agent.call(issuesService.moveIssue, { keys: ["WEB-221"], to: "in review" }),
       ).toBe("Moved WEB-221 to In Review.");
       expect(site.issue("WEB-221").status).toBe("In Review");
       expect(
-        yield* quark.agent.call(issuesService.assignIssue, { key: "WEB-240", to: "nobody" }),
+        yield* quark.agent.call(issuesService.assignIssue, { keys: ["WEB-240"], to: "nobody" }),
       ).toBe("Unassigned WEB-240.");
       expect(
         yield* quark.agent.call(issuesService.commentOnIssue, {
@@ -145,16 +207,16 @@ it.effect(
       );
       expect(
         yield* quark.agent.call(issuesService.snoozeIssue, {
-          key: "WEB-240",
+          keys: ["WEB-240"],
           until: "2026-11-17T09:00:00Z",
         }),
       ).toBe("Snoozed WEB-240 until 2026-11-17T09:00:00.000Z.");
-      expect(yield* quark.agent.call(issuesService.wakeIssue, { key: "WEB-240" })).toBe(
+      expect(yield* quark.agent.call(issuesService.wakeIssue, { keys: ["WEB-240"] })).toBe(
         "Woke WEB-240.",
       );
-      expect(yield* quark.agent.call(issuesService.setUpNext, { key: "WEB-180", on: true })).toBe(
-        "Put WEB-180 up next.",
-      );
+      expect(
+        yield* quark.agent.call(issuesService.setUpNext, { keys: ["WEB-180"], on: true }),
+      ).toBe("Put WEB-180 up next.");
       expect(recorded.attached).toEqual(
         ["WEB-221", "WEB-240", "WEB-214", "WEB-231", "WEB-109", "WEB-240"].map(gluon),
       );
@@ -165,13 +227,79 @@ it.effect("a move the workflow doesn't allow fails with the moves it does", () =
   Effect.gen(function* () {
     const { quark } = yield* connected({ permissions: both });
     const failed = yield* Effect.flip(
-      quark.agent.call(issuesService.moveIssue, { key: "WEB-230", to: "In Review" }),
+      quark.agent.call(issuesService.moveIssue, { keys: ["WEB-230"], to: "In Review" }),
     );
     expect(failed).toMatchObject({
       _tag: "MOVE_NOT_ALLOWED",
       message: "WEB-230 can't move to In Review from where it is.",
       guidance: "Its workflow allows: In Progress, Done.",
     });
+  }),
+);
+
+it.effect("a change to several issues says of each what was done, or why it wasn't", () =>
+  Effect.gen(function* () {
+    const { quark, site, recorded } = yield* connected({ permissions: both });
+    site.issue("WEB-200").refuseMoves = "Close its children first.";
+    expect(
+      yield* quark.agent.call(issuesService.moveIssue, {
+        keys: ["WEB-221", "WEB-230", "WEB-200", "WEB-9999"],
+        to: "In Review",
+      }),
+    ).toBe(
+      [
+        "Moved WEB-221 to In Review.",
+        "Not done, WEB-230: WEB-230 can't move to In Review from where it is. Its workflow allows: In Progress, Done.",
+        "Not done, WEB-200: Close its children first.",
+        "Not done, WEB-9999: There's no issue WEB-9999 you can see. Find it first with find_issues.",
+      ].join("\n"),
+    );
+    expect(site.issue("WEB-221").status).toBe("In Review");
+    expect(site.issue("WEB-230").status).toBe("To Do");
+    expect(recorded.attached).toEqual([gluon("WEB-221")]);
+    // Kept by the quark alone: one it doesn't know changes none.
+    const unknown = yield* Effect.flip(
+      quark.agent.call(issuesService.snoozeIssue, {
+        keys: ["WEB-240", "WEB-9999"],
+        until: "2026-11-17T09:00:00Z",
+      }),
+    );
+    expect(unknown).toMatchObject({ _tag: "NO_SUCH_ISSUE" });
+    expect((yield* quark.read(issuesService.kept)).snoozed).toEqual({});
+    expect(
+      yield* quark.agent.call(issuesService.snoozeIssue, {
+        keys: ["WEB-240", "WEB-180"],
+        until: "2026-11-17T09:00:00Z",
+      }),
+    ).toBe("Snoozed WEB-240, WEB-180 until 2026-11-17T09:00:00.000Z.");
+    expect(Object.keys((yield* quark.read(issuesService.kept)).snoozed)).toEqual([
+      "WEB-240",
+      "WEB-180",
+    ]);
+  }),
+);
+
+it.effect("a change Jira stops taking says which were done and which it never tried", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    let taken = 0;
+    site.override = (request) =>
+      request.url.endsWith("/assignee") && ++taken > 1 ? json(429, {}) : undefined;
+    expect(
+      yield* quark.agent.call(issuesService.assignIssue, {
+        keys: ["WEB-221", "WEB-230", "WEB-231", "WEB-240"],
+        to: "nobody",
+      }),
+    ).toMatch(
+      /^Unassigned WEB-221\.\nStopped at WEB-230: Jira asked to slow down\..*\nNot tried: WEB-231, WEB-240\.$/,
+    );
+    expect(site.issue("WEB-221").assignee).toBeNull();
+    expect(site.issue("WEB-231").assignee).toBe(ME.accountId);
+    // Where nothing was done, the call fails with the reason.
+    const failed = yield* Effect.flip(
+      quark.agent.call(issuesService.assignIssue, { keys: ["WEB-230", "WEB-231"], to: "nobody" }),
+    );
+    expect(failed).toMatchObject({ _tag: "JIRA_LIMITED" });
   }),
 );
 
@@ -194,7 +322,7 @@ it.effect("each change says itself in a line before the person approves it", () 
   Effect.gen(function* () {
     const { quark } = yield* connected({ permissions: both });
     const said = {
-      move: yield* quark.agent.describe(issuesService.moveIssue, { key: "WEB-214", to: "Done" }),
+      move: yield* quark.agent.describe(issuesService.moveIssue, { keys: ["WEB-214"], to: "Done" }),
       comment: yield* quark.agent.describe(issuesService.commentOnIssue, {
         key: "WEB-214",
         markdown: "The rounding is fixed in the branch.",
@@ -204,7 +332,10 @@ it.effect("each change says itself in a line before the person approves it", () 
         project: "WEB",
         type: "Task",
       }),
-      assign: yield* quark.agent.describe(issuesService.assignIssue, { key: "WEB-214", to: "me" }),
+      assign: yield* quark.agent.describe(issuesService.assignIssue, {
+        keys: ["WEB-214"],
+        to: "me",
+      }),
       edit: yield* quark.agent.describe(issuesService.editIssue, {
         key: "WEB-214",
         title: "Coupon total",
@@ -217,6 +348,14 @@ it.effect("each change says itself in a line before the person approves it", () 
       assign: "Assign WEB-214 to you",
       edit: "Rename WEB-214 to Coupon total",
     });
+    // Every issue of several, a project said once.
+    const ten = Array.from({ length: 9 }, (_, at) => `WEB-${1001 + at}`);
+    expect(
+      yield* quark.agent.describe(issuesService.moveIssue, {
+        keys: [...ten, "OPS-12"],
+        to: "In Progress",
+      }),
+    ).toBe("Move WEB-1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, OPS-12 to In Progress");
   }),
 );
 
@@ -228,7 +367,7 @@ it.effect("tools wait for the person's allowed actions, which start off", () =>
     yield* quark.permit("read", true);
     yield* quark.agent.call(issuesService.readIssue, { key: "WEB-214" });
     const move = yield* Effect.flip(
-      quark.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "Done" }),
+      quark.agent.call(issuesService.moveIssue, { keys: ["WEB-221"], to: "Done" }),
     );
     expect(move).toMatchObject({ code: "PERMISSION_OFF" });
   }),

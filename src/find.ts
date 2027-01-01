@@ -4,6 +4,8 @@
 import * as Schema from "effect/Schema";
 
 export const FIND_PAGE = 25;
+/** The most one find answers, which is the most Jira gives a page of. */
+export const FIND_MOST = 100;
 
 export const FindInput = Schema.Struct({
   words: Schema.optionalKey(
@@ -13,8 +15,15 @@ export const FindInput = Schema.Struct({
   ),
   jql: Schema.optionalKey(
     Schema.String.annotate({
-      description: "A JQL query, run on the site as written. Leave out for your own issues.",
+      description:
+        "A JQL query, run on the site as written: a status or name the site hasn't is refused. Leave out for your own issues.",
     }).check(Schema.isMaxCodePoints(2000)),
+  ),
+  most: Schema.optionalKey(
+    Schema.Int.annotate({
+      description:
+        "How many to answer; 25 if left out. More only to name them all: `total` counts them.",
+    }).check(Schema.isBetween({ minimum: 1, maximum: FIND_MOST })),
   ),
   next: Schema.optionalKey(
     Schema.String.annotate({ description: "The `next` of the page before, for the next page." }),
@@ -26,6 +35,11 @@ export const Found = Schema.Struct({
   key: Schema.String,
   title: Schema.String,
   status: Schema.String,
+  priority: Schema.optionalKey(Schema.String),
+  /** Where the person's list has it, by the name its window shows. */
+  group: Schema.optionalKey(Schema.String),
+  /** Who last asked what of them and when (UTC), where it needs them. */
+  asks: Schema.optionalKey(Schema.String),
   parent: Schema.optionalKey(Schema.String),
   team: Schema.optionalKey(Schema.String),
   /** Whose it is, where it isn't the person's. */
@@ -34,6 +48,9 @@ export const Found = Schema.Struct({
 export type Found = typeof Found.Type;
 
 export const FindResult = Schema.Struct({
+  /** How many there are in all, on the first page; of a JQL search with
+   * more pages, Jira's own estimate. */
+  total: Schema.optionalKey(Schema.Finite),
   issues: Schema.Array(Found),
   /** Pass as `next` for the page after; absent on the last page. */
   next: Schema.optionalKey(Schema.String),

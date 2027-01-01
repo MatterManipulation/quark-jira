@@ -70,9 +70,9 @@ Up and Down (or J and K) move through the list, Enter opens the issue, C starts 
 
 When you allow it (Settings → Allowed actions: **Read your issues**, **Change your issues**):
 
-- Find your issues, or search the site with JQL.
+- Find your issues, or search the site with JQL: how many there are, where each is in your list, and who asked what of you.
 - Read an issue whole, as you'd read its page.
-- Create, comment on, move, assign or unassign, and edit an issue, each said to you in a line before you approve it ("Move ROCK-118 to Done").
+- Create, comment on, move, assign or unassign, and edit an issue, each said to you in a line before you approve it ("Move ROCK-118 to Done"). Up to ten issues move, or are assigned, snoozed, woken or put up next, in one go, each named in that line.
 - Snooze and wake issues, put them up next, and open this window at one.
 - Hold an issue in the conversation: its card says its key and state, and, when it needs you, why. **Open beside** puts its page next to the conversation.
 

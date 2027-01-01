@@ -11,7 +11,7 @@ const both = { read: true, change: true };
 
 describe("issue creation choices and defaults", () => {
   it.effect(
-    "uses a chosen project and type verbatim and fails with Jira's words when Jira refuses them",
+    "uses a chosen project and type verbatim, and a wrong one is refused with the ones there are",
     () =>
       Effect.gen(function* () {
         const { quark, site } = yield* connected({ permissions: both });
@@ -35,8 +35,9 @@ describe("issue creation choices and defaults", () => {
           }),
         );
         expect(failed).toMatchObject({
-          _tag: "JIRA_REFUSED",
-          message: "Specify a valid issue type.",
+          _tag: "NO_SUCH_ISSUE_TYPE",
+          message: "NOPE has no issue type MissingType you can create.",
+          guidance: "It has: Bug, Task, Story.",
         });
         expect(sent).toEqual([
           {
@@ -47,7 +48,34 @@ describe("issue creation choices and defaults", () => {
           },
         ]);
         expect(yield* quark.read(issuesService.made)).toBeNull();
-        expect(site.asked.some((each) => each.path.includes("/createmeta/"))).toBe(false);
+        // A project with no types to read isn't there, or isn't the person's.
+        const refusing = site.override;
+        site.override = (req) =>
+          req.url.includes("/createmeta/") ? json(404, { errorMessages: ["No."] }) : refusing(req);
+        const elsewhere = yield* Effect.flip(
+          quark.agent.call(issuesService.createIssue, {
+            title: "Check",
+            project: "NOPE",
+            type: "Bug",
+          }),
+        );
+        expect(elsewhere).toMatchObject({
+          _tag: "NO_SUCH_PROJECT",
+          guidance: "Those last worked in: WEB (Web), OPS (Operations).",
+        });
+        // Where both are there, Jira's own words say why.
+        site.override = refusing;
+        const other = yield* Effect.flip(
+          quark.agent.call(issuesService.createIssue, {
+            title: "Check",
+            project: "WEB",
+            type: "Bug",
+          }),
+        );
+        expect(other).toMatchObject({
+          _tag: "JIRA_REFUSED",
+          message: "Specify a valid issue type.",
+        });
       }),
   );
 

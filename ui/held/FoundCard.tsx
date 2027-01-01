@@ -13,7 +13,7 @@ export const FOUND_SHOWN = 8;
 export function FoundCard({ result, callTool }: CardPropsOf<typeof views, "found">) {
   const [failed, setFailed] = useState<string | null>(null);
   const rows = result.issues.slice(0, FOUND_SHOWN);
-  const more = result.issues.length - rows.length;
+  const more = (result.total ?? result.issues.length) - rows.length;
   if (rows.length === 0) return <p className="jira-found-none">No issues found.</p>;
   return (
     <div className="jira-found">

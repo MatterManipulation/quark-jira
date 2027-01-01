@@ -299,7 +299,7 @@ test("the find card draws eight rows at most and says how many more", async () =
   const { container } = await draw(
     <FoundCard
       input={{ words: "issue" }}
-      result={{ issues }}
+      result={{ total: 40, issues, next: "25" }}
       caller={{ kind: "outside" } as never}
       callTool={async (name, input) => {
         called.push({ name, input });
@@ -309,7 +309,7 @@ test("the find card draws eight rows at most and says how many more", async () =
     />,
   );
   expect(container.querySelectorAll("button.jira-found-row")).toHaveLength(8);
-  expect(container.querySelector(".jira-found-more")?.textContent).toBe("and 3 more");
+  expect(container.querySelector(".jira-found-more")?.textContent).toBe("and 32 more");
   expect(container.querySelector(".jira-found-parent")?.textContent).toBe(
     "WEB-200 Checkout redesign",
   );

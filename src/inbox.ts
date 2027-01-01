@@ -35,6 +35,25 @@ export interface Groups {
   readonly watching: readonly Issue[];
 }
 
+/** Each group by the name the window gives it. */
+const GROUP_NAMES: Readonly<Record<keyof Groups, string>> = {
+  needsYou: "Needs you",
+  inProgress: "In progress",
+  upNext: "Up next",
+  backlog: "Backlog",
+  snoozed: "Snoozed",
+  doneRecently: "Done recently",
+  watching: "Watching",
+};
+
+/** The name of the group each issue is in, by its key. */
+export const groupNames = (groups: Groups): ReadonlyMap<string, string> =>
+  new Map(
+    (Object.keys(GROUP_NAMES) as (keyof Groups)[]).flatMap((group) =>
+      groups[group].map((issue): [string, string] => [issue.key, GROUP_NAMES[group]]),
+    ),
+  );
+
 /** The sprint's name Up next's head shows: the active sprint its issues are in. */
 export const sprintOfGroup = (issues: readonly Issue[]): string | null =>
   issues.find((issue) => issue.sprint?.active)?.sprint?.name ?? null;

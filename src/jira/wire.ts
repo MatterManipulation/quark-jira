@@ -272,12 +272,14 @@ export const activityOf = (
   for (const each of wire.fields.comment?.comments ?? []) {
     const comment = commentOf(each);
     if (comment === null || comment.author === null || comment.author.accountId === me) continue;
-    const words = comment.body === null ? "" : plainText(comment.body).trim();
+    const words = comment.body === null ? [] : [...plainText(comment.body).trim()];
     found.push({
       kind: comment.body !== null && mentions(comment.body, me) ? "mentioned" : "commented",
       at: comment.created,
       by: comment.author.name,
-      ...(words === "" ? {} : { words: [...words].slice(0, WORDS).join("") }),
+      ...(words.length === 0
+        ? {}
+        : { words: `${words.slice(0, WORDS).join("")}${words.length > WORDS ? "…" : ""}` }),
     });
   }
   let assignedInHistory = false;

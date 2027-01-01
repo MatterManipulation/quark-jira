@@ -108,7 +108,7 @@ it.effect("an agent's move cut off on its way leaves no status drawn over Jira's
     const { run, hold } = yield* holding(transitions, { read: true, change: true });
     hold();
     const moving = yield* Effect.forkChild(
-      run.agent.call(issuesService.moveIssue, { key: "WEB-221", to: "In Review" }),
+      run.agent.call(issuesService.moveIssue, { keys: ["WEB-221"], to: "In Review" }),
     );
     yield* run.until(issuesService.issues, (issues) => statusOf(issues, "WEB-221") === "In Review");
     yield* Fiber.interrupt(moving);
