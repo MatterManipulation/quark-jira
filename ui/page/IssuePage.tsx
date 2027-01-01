@@ -18,7 +18,7 @@ import {
   useActionMenu,
   useCommandKeys,
 } from "@matter/ui";
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { adfOf } from "../../src/adf/adf.ts";
 import { beyondMarkdown, beyondMarkdownLine } from "../../src/adf/markdownable.ts";
 import { toMarkdown } from "../../src/adf/to-markdown.ts";
@@ -307,13 +307,23 @@ function MoreFields({ fields }: { fields: Page["more"] }) {
   );
 }
 
-export function IssuePage({
+/** An issue's page, begun anew for another issue or another connection. */
+export function IssuePage(props: Omit<ComponentProps<typeof Opened>, "on">) {
+  const on = useLive(issuesService.connection, ({ connected }) =>
+    connected === null ? "" : `${connected.site} ${connected.email}`,
+  );
+  return <Opened key={`${on} ${props.issueKey}`} on={on} {...props} />;
+}
+
+function Opened({
   issueKey,
+  on,
   open,
   client,
   head,
 }: {
   issueKey: string;
+  on: string;
   open: (key: string) => void;
   client: QuarkClient;
   /** Its own head (the window's); a pane has Matter's over it. */
@@ -323,20 +333,26 @@ export function IssuePage({
     issues.find((each) => each.key === issueKey),
   );
   const connection = useLive(issuesService.connection);
-  const read = useRead(issuesService.read, { key: issueKey });
+  const read = useRead(issuesService.read, { key: issueKey, on });
   const openKeys = useCommandKeys(commands.openInJira);
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   // Asked for with the issue; drawn by Comments.
-  useRead(issuesService.comments, { key: issueKey });
+  const comments = useRead(issuesService.comments, { key: issueKey, on });
   const { again } = read;
+  const { again: commentsAgain } = comments;
   const last = useKept(read, `${issueKey} page`);
-  // Read again when the list sees the issue changed since it was read.
-  const readAt = answerOf(read)?.issue.updated;
-  const updated =
-    live !== undefined && readAt !== undefined && live.updated > readAt ? live.updated : undefined;
+  // Read again when the list sees the issue changed since it was read: once
+  // for each change, so a reread that fails isn't tried over and over. While
+  // it loads there is nothing to compare yet.
+  const updated = live?.updated ?? 0;
+  const asked = useRef(updated);
+  const readAt = read.kind === "loading" ? undefined : answerOf(read)?.issue.updated;
   useEffect(() => {
-    if (updated !== undefined) again();
-  }, [updated, again]);
+    if (readAt === undefined || updated <= Math.max(readAt, asked.current)) return;
+    asked.current = updated;
+    again();
+    commentsAgain();
+  }, [readAt, updated, again, commentsAgain]);
   const site = connection.connected?.site ?? "";
   const me = connection.connected?.me.accountId ?? "";
   const waiting =
@@ -347,7 +363,7 @@ export function IssuePage({
     );
   // The list's issue draws the head at once; one it doesn't hold waits whole.
   const issue = live ?? last?.issue;
-  if (issue === undefined) return waiting;
+  if (issue === undefined || connection.connected === null) return waiting;
   const url = issueUrl(site, issue.key);
   const drawing: Drawing = {
     issue: issue.key,
@@ -403,7 +419,13 @@ export function IssuePage({
             />
             <Related title="Linked issues" rows={last.links} open={open} />
             <MoreFields fields={last.more} />
-            <Comments issueKey={issue.key} drawing={drawing} updated={updated} foot={foot} />
+            <Comments
+              issueKey={issue.key}
+              drawing={drawing}
+              latest={comments}
+              said={read.kind === "failed" ? read.problem.message : undefined}
+              foot={foot}
+            />
           </>
         )}
       </div>

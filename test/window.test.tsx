@@ -93,12 +93,14 @@ const draw = async (
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(run.window(<Suspense>{element}</Suspense>).element));
+  const show = (shown: ReactNode) =>
+    act(async () => root.render(run.window(<Suspense>{shown}</Suspense>).element));
+  await show(element);
   mounted.push(() => {
     root.unmount();
     container.remove();
   });
-  return { run, container };
+  return { run, container, show };
 };
 
 const headings = (container: HTMLElement) =>
@@ -545,6 +547,76 @@ test("an issue that can't be read says why once: under its head, or over its kep
   const back = await failing();
   expect(back.querySelector(".jira-description")?.textContent).toBe("The total is off.");
   expect(editing(back)?.disabled).toBe(true);
+  expect(said(back)).toBe(1);
+});
+
+test("a page that stays drawn as the site changes shows, keeps and edits nothing of the one before", async () => {
+  const other = { ...structuredClone(connection), last: null };
+  if (other.connected === null) throw new Error("connected");
+  other.connected.site = "other.atlassian.net";
+  for (const disconnects of [true, false]) {
+    const { jira, open } = reading();
+    const page = await open();
+    expect(commentsIn(page.container)).toEqual(["first", "second"]);
+    const hold = () => [page.run.hold(issuesService.read), page.run.hold(issuesService.comments)];
+    if (disconnects) {
+      await act(async () =>
+        page.run.set(issuesService.connection, { connected: null, last: null }),
+      );
+      expect(page.container.textContent).toBe("Opening WEB-214…");
+    }
+    jira.description = doc("The other site's.");
+    jira.comments = ["theirs"];
+    const release = hold();
+    await act(async () => page.run.set(issuesService.connection, other));
+    expect(page.container.querySelector(".jira-page-body")?.textContent).toBe("Opening WEB-214…");
+    // Nor is it kept as the other site's, for the next window there.
+    const next = await open("WEB-214", true, other);
+    expect(next.container.querySelector(".jira-page-body")?.textContent).toBe("Opening WEB-214…");
+    await act(async () => release.forEach((each) => void each()));
+    expect(page.container.querySelector(".jira-description")?.textContent).toBe(
+      "The other site's.",
+    );
+    expect(commentsIn(page.container)).toEqual(["theirs"]);
+    other.connected = structuredClone(other.connected);
+  }
+});
+
+test("an issue gone back to at once, changed meanwhile, is asked for once", async () => {
+  const { jira, listed, open } = reading();
+  const page = await open();
+  await page.show(null);
+  jira.updated = listed.updated + 1;
+  await page.sees(listed.updated + 1);
+  const release = [page.run.hold(issuesService.read), page.run.hold(issuesService.comments)];
+  const back = <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />;
+  await page.show(back);
+  // Seen changed again while it loads, and answered as changed: nothing more to ask.
+  jira.updated = listed.updated + 2;
+  await page.sees(listed.updated + 2);
+  await act(async () => release.forEach((each) => void each()));
+  expect(page.asked()).toEqual({ issue: 2, comments: 2 });
+  // Nor when that one read fails.
+  await page.show(null);
+  await page.sees(listed.updated + 3);
+  page.run.fail(issuesService.read, new JiraUnreachable({ cause: "down" }));
+  await page.show(back);
+  expect(page.asked()).toEqual({ issue: 3, comments: 3 });
+});
+
+test("a reread that fails isn't tried again until the list sees another change", async () => {
+  const { listed, open } = reading();
+  const page = await open();
+  // Nor is one Jira still answers as older than the list saw it.
+  await page.sees(listed.updated + 1);
+  expect(page.asked()).toEqual({ issue: 2, comments: 2 });
+  const down = new JiraUnreachable({ cause: "down" });
+  page.run.fail(issuesService.read, down);
+  page.run.fail(issuesService.comments, down);
+  await page.sees(listed.updated + 2);
+  expect(page.asked()).toEqual({ issue: 3, comments: 3 });
+  await page.sees(listed.updated + 3);
+  expect(page.asked()).toEqual({ issue: 4, comments: 4 });
 });
 
 test("earlier comments asked for over a kept copy show none twice", async () => {
