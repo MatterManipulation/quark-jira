@@ -284,16 +284,18 @@ export class FakeJira {
       return this.issues
         .filter((issue) => issue.parent === parent[1])
         .toSorted((a, b) => (a.rank < b.rank ? -1 : 1));
-    if (jql.startsWith("(assignee = currentUser()")) {
+    const yours = jql.startsWith("assignee = currentUser()");
+    if (yours || jql.startsWith("(watcher = currentUser()")) {
       const day = 24 * 60 * 60 * 1000;
       const done = (issue: FakeIssue) => STATUSES[issue.status]?.key === "done";
       return this.issues
-        .filter(
-          (issue) =>
-            (issue.assignee === ME.accountId &&
-              (!done(issue) || this.now() - issue.statusChanged < day)) ||
-            ((issue.watchers.includes(ME.accountId) || issue.reporter === ME.accountId) &&
-              !done(issue)),
+        .filter((issue) =>
+          yours
+            ? issue.assignee === ME.accountId &&
+              (!done(issue) || this.now() - issue.statusChanged < day)
+            : issue.assignee !== ME.accountId &&
+              (issue.watchers.includes(ME.accountId) || issue.reporter === ME.accountId) &&
+              !done(issue),
         )
         .toSorted((a, b) => b.updated - a.updated);
     }

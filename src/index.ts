@@ -42,7 +42,7 @@ import type { Issue } from "./model.ts";
 import { makePages, pageMarkdown } from "./page.ts";
 import { commands, issuesService } from "./service.ts";
 import { makeSession } from "./session.ts";
-import { makeSnapshot, PACE, type Told } from "./snapshot.ts";
+import { MOST, makeSnapshot, PACE, type Told } from "./snapshot.ts";
 
 export const IssueGluon = Gluons.of("issue");
 
@@ -51,6 +51,9 @@ const FIRST_LOOK_MS = 24 * 60 * 60 * 1000;
 
 /** How long a snapshot an agent reads may be: older, it is read again first. */
 const FRESH_MS = 2 * 60 * 1000;
+
+/** What of the person's list `MOST` cut, until a check says. */
+const NOTHING_CUT = { yours: false, watching: false };
 
 /** An issue as a find answers it; whose it is only where it isn't the person's. */
 const foundOf = (issue: Issue, me: string): Found => ({
@@ -92,6 +95,7 @@ export default defineQuark({
     const issues = yield* State.memory(issuesService.issues, []);
     const activity = yield* State.memory(issuesService.activity, {});
     const loaded = yield* State.memory(issuesService.loaded, false);
+    const cut = yield* State.memory(issuesService.cut, NOTHING_CUT);
     const failure = yield* State.memory(issuesService.failure, null);
     const change = yield* State.memory(issuesService.change, null);
     const now = Clock.currentTimeMillis;
@@ -132,6 +136,7 @@ export default defineQuark({
       const ran = yield* Effect.exit(snapshot.check);
       yield* Ref.set(checkedAt, yield* now);
       if (ran._tag === "Success") {
+        yield* cut.set(ran.value);
         yield* loaded.set(true);
         yield* failure.set(null);
         return;
@@ -187,6 +192,7 @@ export default defineQuark({
           }
           yield* snapshot.clear;
           yield* loaded.set(false);
+          yield* cut.set(NOTHING_CUT);
         }).pipe(Effect.orDie, Effect.uninterruptible);
         // An Undo of the site before would be sent to it: it goes.
         yield* changes.dismiss;
@@ -201,6 +207,7 @@ export default defineQuark({
       yield* session.disconnect;
       yield* snapshot.clear;
       yield* loaded.set(false);
+      yield* cut.set(NOTHING_CUT);
       yield* failure.set(null);
       yield* change.set(null);
     }).pipe(Effect.orDie, Effect.uninterruptible);
@@ -418,9 +425,21 @@ export default defineQuark({
             : matching(shown, input.words);
         const from = Number(input.next ?? 0) || 0;
         const page = ordered.slice(from, from + FIND_PAGE);
+        const { yours, watching } = yield* cut.get;
+        // Only what this find looked through, and of it only what was cut.
+        const partly = [
+          ...(yours ? ["the person's issues"] : []),
+          ...(watching && input.words !== undefined ? ["the issues the person watches"] : []),
+        ];
         return {
           issues: page.map((issue) => foundOf(issue, connected.me.accountId)),
-          ...(from + FIND_PAGE < ordered.length ? { next: String(from + FIND_PAGE) } : {}),
+          ...(from + FIND_PAGE < ordered.length
+            ? { next: String(from + FIND_PAGE) }
+            : partly.length > 0
+              ? {
+                  note: `Only the ${MOST} changed last of ${partly.join(" and of ")} were looked through; find others with jql.`,
+                }
+              : {}),
         };
       });
 
@@ -438,6 +457,7 @@ export default defineQuark({
           activity,
           kept,
           loaded,
+          cut,
           failure,
           change,
           made,

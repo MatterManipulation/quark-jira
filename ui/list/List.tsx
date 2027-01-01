@@ -180,6 +180,7 @@ export function List({
   const kept = useLive(issuesService.kept) as Kept;
   const connection = useLive(issuesService.connection);
   const loaded = useLive(issuesService.loaded);
+  const cut = useLive(issuesService.cut);
   const failure = useLive(issuesService.failure);
   const change = useLive(issuesService.change);
   const move = useCall(issuesService.move);
@@ -303,6 +304,7 @@ export function List({
   const newKeys = useCommandKeys(commands.newIssue);
   const searchKeys = useCommandKeys(commands.search);
 
+  const isCut = searching !== "" ? cut.yours || cut.watching : watching ? cut.watching : cut.yours;
   const changed = change?._tag === "changed" && now < change.at + UNDO_MS ? change : null;
   const empty =
     groups.needsYou.length +
@@ -371,9 +373,11 @@ export function List({
         ) : searching !== "" ? (
           found.length === 0 ? (
             <ListState>
-              {typedKey === null
-                ? "No issue of yours has those words."
-                : `Enter opens ${typedKey}.`}
+              {typedKey !== null
+                ? `Enter opens ${typedKey}.`
+                : isCut
+                  ? "None of those changed last has those words."
+                  : "No issue of yours has those words."}
             </ListState>
           ) : (
             <Section title="Found">{found.map((issue) => row(issue, "found"))}</Section>
@@ -426,6 +430,9 @@ export function List({
               />
             </div>
           </>
+        )}
+        {loaded && isCut && typedKey === null && (searching === "" || found.length > 0) && (
+          <p className="jira-cut">Only those changed last. Jira has more.</p>
         )}
       </section>
       {/* What changed, and what Jira refused, take their own room at the

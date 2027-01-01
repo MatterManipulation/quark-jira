@@ -163,11 +163,11 @@ export const snoozeChoices = (now: number): readonly { label: string; until: num
 };
 
 /** What the search finds: issues whose key, title, parent or team holds
- * every word typed, in the order given. */
+ * every word typed, the last changed first, whoever's it is. */
 export const matching = (issues: readonly Issue[], query: string): readonly Issue[] => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return issues;
-  return issues.filter((issue) => {
+  const found = issues.filter((issue) => {
     const text = [
       issue.key,
       issue.title,
@@ -181,4 +181,5 @@ export const matching = (issues: readonly Issue[], query: string): readonly Issu
       .toLowerCase();
     return words.every((word) => text.includes(word));
   });
+  return found.toSorted(byUpdated);
 };

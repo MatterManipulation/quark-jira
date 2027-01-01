@@ -38,6 +38,8 @@ The list holds the issues assigned to you. **Needs you** comes first: an issue s
 
 Then **In progress** and **Up next**, your active sprint's issues first, in the sprint's order. Pull a backlog issue up with **Up next**, and put it back with **Back to backlog**. **Backlog**, **Snoozed** and **Done recently** stay folded until you open them.
 
+The list holds up to 400 issues of yours, those changed last, and as many of those you watch. If Jira has more, the list says so at its end.
+
 ## Read and answer
 
 An issue reads as Jira draws it: headings, lists, code, tables, mentions and its pictures. Its parent, sprint and team are on its quiet line, and its parent and its children open. **More fields** keeps the rest, folded.

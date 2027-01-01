@@ -27,7 +27,7 @@ const HOUR = 60 * 60 * 1000;
 const issuesNow = (): Issue[] => {
   const site = new FakeJira(siteAt(NOW), NOW);
   const ask = requests.search({
-    jql: "(assignee = currentUser()",
+    jql: "project in (WEB, OPS)",
     fields: ["*all"],
     expand: "transitions",
     max: 100,
@@ -87,6 +87,7 @@ const draw = async (
   run.set(issuesService.activity, asked);
   run.set(issuesService.kept, { seen: {}, snoozed: {}, pulled: {}, since: NOW - 24 * HOUR });
   run.set(issuesService.loaded, true);
+  run.set(issuesService.cut, { yours: false, watching: false });
   run.set(issuesService.failure, null);
   run.set(issuesService.change, change);
   run.set(issuesService.made, { project: "WEB", type: "Task" });
@@ -117,6 +118,19 @@ const rowsUnder = (container: HTMLElement, heading: string) => {
 const press = (element: Element | null | undefined) => {
   if (!(element instanceof HTMLElement)) throw new Error("Nothing there to press");
   element.click();
+};
+
+/** The list's search field, and typing in it. */
+const searchOf = (container: HTMLElement) => {
+  const field = container.querySelector<HTMLInputElement>('input[aria-label="Search issues"]');
+  if (field === null) throw new Error("A search field");
+  const type = async (text: string) =>
+    act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  return { field, type };
 };
 
 test("the list shows what needs you, what is under way and what is up next; the rest is folded", async () => {
@@ -309,9 +323,7 @@ test("search finds by words and opens an issue by its key", async () => {
       showWatching={() => {}}
     />,
   );
-  const field = container.querySelector<HTMLInputElement>('input[aria-label="Search issues"]');
-  if (field === null) throw new Error("A search field");
-  const type = async (text: string) => act(async () => typeInto(field, text));
+  const { field, type } = searchOf(container);
   await type("platform");
   expect(rowsUnder(container, "Found")).toEqual(["WEB-214", "WEB-221", "WEB-230", "WEB-231"]);
   await type("ops-99");
@@ -424,6 +436,36 @@ test("the find card draws eight rows at most and says how many more", async () =
   );
   await act(async () => press(container.querySelector("button.jira-found-row")));
   expect(called).toEqual([{ name: "open_issue", input: { key: "WEB-1" } }]);
+});
+
+test("a list Jira has more for says so, yours and Watching each for itself", async () => {
+  const list = (watching: boolean) => (
+    <List
+      current={undefined}
+      watching={watching}
+      open={() => {}}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={() => {}}
+    />
+  );
+  const yours = await draw(list(false));
+  const watching = await draw(list(true));
+  for (const { run } of [yours, watching])
+    await act(async () => run.set(issuesService.cut, { yours: true, watching: false }));
+  expect(yours.container.querySelector(".jira-cut")?.textContent).toBe(
+    "Only those changed last. Jira has more.",
+  );
+  expect(watching.container.querySelector(".jira-cut")).toBeNull();
+  // A search says it once: under what it found, or as why it found nothing.
+  const said = () => yours.container.querySelector(".jira-list")?.textContent;
+  const { type } = searchOf(yours.container);
+  await type("platform");
+  expect(said()).toContain("Only those changed last. Jira has more.");
+  await type("nothing like it");
+  expect(said()).toBe("None of those changed last has those words.");
+  await type("ops-99");
+  expect(said()).toBe("Enter opens OPS-99.");
 });
 
 test("a description draws every node kind Jira documents, its attached picture read through the quark", async () => {
