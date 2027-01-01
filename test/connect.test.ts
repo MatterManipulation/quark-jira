@@ -1,14 +1,19 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, it } from "@effect/vitest";
 import { CodedError } from "@matter/sdk";
 import { Secrets } from "@matter/sdk/backend";
 import { startQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import quark from "../src/index.ts";
+import { Http } from "../src/jira/http.ts";
 import { issuesService } from "../src/service.ts";
 import { EMAIL, FakeJira, ME, SITE, siteAt } from "./fake-jira.ts";
 import { fakeHttp, recording, START, typesToken } from "./support.ts";
@@ -155,4 +160,28 @@ it.effect(
       const down = yield* Effect.flip(run.call(issuesService.read, { key: "WEB-214" }));
       expect(down).toMatchObject({ code: "SECRETS_DOWN" });
     }),
+);
+
+it.effect(
+  "a request Jira never answers ends before its caller's time is up, and its connection with it",
+  () =>
+    Effect.gen(function* () {
+      const server = createServer(() => {});
+      yield* Effect.addFinalizer(() => Effect.sync(() => server.close()));
+      server.listen(0, "127.0.0.1");
+      yield* Effect.promise(() => once(server, "listening"));
+      const { port } = server.address() as AddressInfo;
+      const http = yield* Http;
+      const asked = once(server, "request");
+      const sent = yield* Effect.forkChild(
+        Effect.flip(
+          http.send({ method: "GET", url: `http://127.0.0.1:${port}/`, headers: {} }, 64),
+        ),
+      );
+      const [request] = yield* Effect.promise(() => asked);
+      const closed = once(request.socket, "close");
+      yield* TestClock.adjust("20 seconds");
+      expect((yield* Fiber.join(sent))._tag).toBe("NoAnswer");
+      yield* Effect.promise(() => closed);
+    }).pipe(Effect.scoped, Effect.provide(Http.layer)),
 );
