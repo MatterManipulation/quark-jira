@@ -56,6 +56,10 @@ const FIRST_LOOK_MS = 24 * 60 * 60 * 1000;
 /** How long a snapshot an agent reads may be: older, it is read again first. */
 const FRESH_MS = 2 * 60 * 1000;
 
+/** Said once where a JQL search came without the person's list beside it. */
+const LIST_LEFT_OUT =
+  "Where each is in the person's list and what it asks of them: a find without jql says.";
+
 /** What an issue that needs the person asks of them, and since when (UTC). */
 const askOf = (asking: Activity) =>
   `${askingWords(asking)} ${new Date(asking.at).toISOString().slice(0, 16).replace("T", " ")}${
@@ -171,6 +175,12 @@ export default defineQuark({
       yield* session.connection;
       if ((yield* now) - (yield* Ref.get(checkedAt)) > FRESH_MS) yield* checkNow;
       return yield* snapshot.shown;
+    });
+
+    /** Whether the snapshot is the list as Jira had it within the pace. */
+    const isFresh = Effect.gen(function* () {
+      if ((yield* now) - (yield* Ref.get(checkedAt)) > FRESH_MS) return false;
+      return (yield* loaded.get) && (yield* failure.get) === null;
     });
 
     const groupsNow = Effect.gen(function* () {
@@ -454,23 +464,18 @@ export default defineQuark({
         const connected = yield* session.connection;
         const most = input.most ?? FIND_PAGE;
         if (input.jql !== undefined) {
-          // The person's list beside it: each row says where that has it now.
-          const [raw] = yield* Effect.all(
-            [
-              session.ask(
-                requests.search({
-                  jql: input.jql,
-                  fields: snapshot.fieldsFor(connected),
-                  expand: "transitions",
-                  max: most,
-                  next: input.next,
-                }),
-              ),
-              fresh,
-            ],
-            { concurrency: 2 },
+          const answer = yield* decodePage(
+            yield* session.ask(
+              requests.search({
+                jql: input.jql,
+                fields: snapshot.fieldsFor(connected),
+                expand: "transitions",
+                max: most,
+                next: input.next,
+              }),
+            ),
+            "the search",
           );
-          const answer = yield* decodePage(raw, "the search");
           const found = answer.issues.flatMap((raw) => issueOf(raw, connected.fields) ?? []);
           for (const issue of found) yield* snapshot.remember(issue);
           const more = answer.nextPageToken ? { next: answer.nextPageToken } : {};
@@ -480,11 +485,16 @@ export default defineQuark({
               : more.next === undefined
                 ? found.length
                 : Option.getOrUndefined(yield* countOf(input.jql))?.count;
-          return {
-            ...(count === undefined ? {} : { total: count }),
-            issues: yield* rowsOf(found, connected.me.accountId),
-            ...more,
-          };
+          const total = count === undefined ? {} : { total: count };
+          // It waits for its own search alone: the list isn't read for it.
+          if (found.length > 0 && !(yield* isFresh))
+            return {
+              ...total,
+              issues: found.map((issue) => foundOf(issue, connected.me.accountId, undefined, null)),
+              leftOut: LIST_LEFT_OUT,
+              ...more,
+            };
+          return { ...total, issues: yield* rowsOf(found, connected.me.accountId), ...more };
         }
         const shown = yield* fresh;
         const groups = yield* groupsNow;

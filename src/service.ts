@@ -236,7 +236,7 @@ export const issuesService = defineService("issues", {
     tool: {
       title: "Find Jira issues",
       description:
-        "Finds issues: yours, or by words or JQL. `total` says how many there are, `group` where the person's list has one, `asks` what it asks of them (UTC). `next` gives the page after.",
+        "Finds issues: yours, or by words or JQL. `total` is the count to answer with (by JQL, Jira's own estimate), `group` where the person's list has one, `asks` what it asks of them (UTC). `next` gives the page after.",
       read: true,
       outside: true,
       card: views.found,

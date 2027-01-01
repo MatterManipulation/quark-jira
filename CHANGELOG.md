@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- An agent's find says how many issues there are, where each is in your list and who asked what of you. It changes several issues in one go: the line you approve names each, and its answer says which were done and why any weren't. A new issue in a project or of a type that isn't there is refused with the ones there are.
+- An agent's find says how many issues there are, where each is in your list and who asked what of you; a search by JQL says the last two where your list was read in the last two minutes. It changes several issues in one go: the line you approve names each, and its answer says which were done and why any weren't. A new issue in a project or of a type that isn't there is refused with the ones there are.
 - An issue an agent finds with JQL keeps its moves: its row keeps its next move, and the agent can move it.
 - An agent's `edit_issue` keeps a description holding what Markdown can't carry, as the page does: it says what the description holds (a table, a mention) and leaves it to be edited in Jira. Edit in Jira on the page says the same.
 

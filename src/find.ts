@@ -52,6 +52,8 @@ export const FindResult = Schema.Struct({
    * more pages, Jira's own estimate. */
   total: Schema.optionalKey(Schema.Finite),
   issues: Schema.Array(Found),
+  /** What the rows don't say, where the person's list wasn't read lately. */
+  leftOut: Schema.optionalKey(Schema.String),
   /** Pass as `next` for the page after; absent on the last page. */
   next: Schema.optionalKey(Schema.String),
 });

@@ -128,24 +128,28 @@ it.effect("JQL runs on the site as written, a page of 25 at a time", () =>
       jql: 'text ~ "payment page"',
     });
     expect(held).toMatchObject({ total: 1, issues: [{ key: "WEB-214", group: "Needs you" }] });
-    // As the list is now, though the quark's own next check is a while off: it
-    // waits longer after one Jira refused.
+    // It waits for its own search alone: where the list wasn't read lately (the
+    // next check waits longer after one Jira refused), it says what it leaves out.
     site.failNext = [503];
     yield* advance(site, 2 * 60_000);
     yield* quark.until(issuesService.failure, (failure) => failure !== null);
-    site.issue("WEB-221").comments.push({
-      id: "901",
-      author: SAM.accountId,
-      created: site.time,
-      body: doc("Is the cache per basket?"),
+    const before = site.jiraRequests.length;
+    const alone = yield* quark.agent.call(issuesService.findIssues, {
+      jql: 'text ~ "payment page"',
     });
-    site.issue("WEB-221").updated = site.time;
+    expect(site.jiraRequests.length - before).toBe(1);
+    expect(alone.issues[0]).toMatchObject({ key: "WEB-214", status: "In Review" });
+    expect(alone.issues[0]).not.toHaveProperty("group");
+    expect(alone.issues[0]).not.toHaveProperty("asks");
+    expect(alone.leftOut).toContain("a find without jql says");
+    // A find without jql reads the list, and the next by JQL says it again.
     yield* advance(site, 2.5 * 60_000);
-    const asked = yield* quark.agent.call(issuesService.findIssues, { jql: "key in (WEB-221)" });
-    expect(asked.issues[0]).toMatchObject({
-      group: "Needs you",
-      asks: "Sam Carter commented 2026-11-16 10:02: Is the cache per basket?",
+    yield* quark.agent.call(issuesService.findIssues, {});
+    const again = yield* quark.agent.call(issuesService.findIssues, {
+      jql: 'text ~ "payment page"',
     });
+    expect(again.issues[0]).toMatchObject({ group: "Needs you" });
+    expect(again.leftOut).toBeUndefined();
     // All of them at once, where asked.
     const all = yield* quark.agent.call(issuesService.findIssues, {
       jql: 'text ~ "old coupon"',
