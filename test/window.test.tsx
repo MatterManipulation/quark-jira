@@ -190,6 +190,41 @@ test("a row's quick button moves it on, and Up next pulls a backlog issue up", a
   ]);
 });
 
+test("several picked issues act together, and are let go as they do", async () => {
+  const { run, container } = await draw(
+    <List
+      current={undefined}
+      watching={false}
+      open={() => {}}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={() => {}}
+    />,
+  );
+  const row = (key: string) => container.querySelector(`[data-key="${key}"]`);
+  for (const key of ["WEB-230", "WEB-231"])
+    await act(async () =>
+      row(key)?.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })),
+    );
+  expect(container.querySelectorAll("[data-picked]")).toHaveLength(2);
+  await act(async () =>
+    row("WEB-230")?.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    ),
+  );
+  await act(async () =>
+    press(
+      [...document.querySelectorAll('[role="menuitem"]')].find((each) =>
+        each.textContent?.startsWith("Unassign (2)"),
+      ),
+    ),
+  );
+  expect(acted(run.calls)).toEqual([
+    { service: "issues", member: "assign", input: { keys: ["WEB-230", "WEB-231"], to: "nobody" } },
+  ]);
+  expect(container.querySelectorAll("[data-picked]")).toHaveLength(0);
+});
+
 test("what changed shows with Undo where it can go back, and a refusal in Jira's words", async () => {
   const changed = await draw(
     <List

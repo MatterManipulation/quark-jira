@@ -195,7 +195,10 @@ export function List({
   const set =
     pickedIssues.length < 2
       ? null
-      : { label: `${pickedIssues.length} issues`, groups: () => setMenu(pickedIssues, me, acts) };
+      : {
+          label: `${pickedIssues.length} issues`,
+          groups: () => setMenu(pickedIssues, me, setActs),
+        };
   // A set's act lets the picked issues go as it begins.
   const setActs: Acts = Object.fromEntries(
     Object.entries(acts).map(([name, act]) => [
