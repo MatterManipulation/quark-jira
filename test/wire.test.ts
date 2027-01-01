@@ -4,9 +4,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
-import { decodeIssue, decodePage, issueOf } from "../src/jira/wire.ts";
+import { activityOf, commentOf, decodeIssue, decodePage, issueOf } from "../src/jira/wire.ts";
 import { issuesService } from "../src/service.ts";
-import { FIELDS, json } from "./fake-jira.ts";
+import { FIELDS, json, ME, SAM } from "./fake-jira.ts";
 import { connected } from "./support.ts";
 
 const both = { read: true, change: true };
@@ -171,5 +171,26 @@ describe("field decoding", () => {
       team: { id: "team-1", name: "Checkout" },
       rank: "0|a00000:",
     });
+  });
+
+  it("a comment or history entry whose author Jira gives as null is read as nobody's", () => {
+    const created = "2026-11-16T09:00:00.000+0000";
+    const nobodys = { id: "1", author: null, created };
+    expect(commentOf(nobodys)).toMatchObject({ id: "1", author: null });
+    const read = activityOf(
+      {
+        key: "WEB-7",
+        fields: {
+          comment: { comments: [nobodys, { ...nobodys, id: "2", author: SAM }] },
+          created,
+          updated: created,
+        },
+        changelog: {
+          histories: [{ author: null, created, items: [{ field: "assignee", to: ME.accountId }] }],
+        },
+      },
+      ME.accountId,
+    );
+    expect(read?.activity.map(({ kind, by }) => `${by} ${kind}`)).toEqual(["Sam Carter commented"]);
   });
 });

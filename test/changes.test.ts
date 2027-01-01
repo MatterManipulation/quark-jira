@@ -15,7 +15,7 @@ import { Http } from "../src/jira/http.ts";
 import type { Issue } from "../src/model.ts";
 import { issuesService } from "../src/service.ts";
 import { makeSnapshot, newer } from "../src/snapshot.ts";
-import { EMAIL, FakeJira, limited, ME, SITE, siteAt } from "./fake-jira.ts";
+import { doc, EMAIL, FakeJira, limited, ME, SAM, SITE, siteAt } from "./fake-jira.ts";
 import { advance, attaching, connected, recording, START, typesToken } from "./support.ts";
 
 const MINUTE = 60 * 1000;
@@ -499,6 +499,13 @@ it.effect(
       yield* run.call(issuesService.refresh);
       yield* Effect.yieldNow;
       expect(shows).toBe(before.shows + 1);
+      // What asks for you comes after the list, and is told then too.
+      const told = recorded.told;
+      const { comments } = site.issue("WEB-230");
+      comments.push({ id: "1", author: SAM.accountId, created: START + 1, body: doc("You?") });
+      site.issue("WEB-230").updated = START + 1;
+      yield* run.call(issuesService.refresh);
+      expect(recorded.told).toBe(told + 2);
     }),
 );
 
@@ -551,7 +558,7 @@ it.effect(
         () => Effect.void,
         Effect.succeed(START),
       );
-      yield* snapshot.check;
+      yield* snapshot.checkList;
       const order = sent[0] as string[];
       const place = (key: string) => ({ [order.indexOf(key)]: key });
       yield* snapshot.setPending([
@@ -563,7 +570,7 @@ it.effect(
       yield* snapshot.settle([{ key: "WEB-221", pending: nobody }]);
       // Its title changed, though not when Jira says it last changed.
       site.issue("WEB-231").summary = "Another title";
-      yield* snapshot.check;
+      yield* snapshot.checkList;
       expect(sent.slice(1)).toEqual([
         { ...place("WEB-221"), ...place("WEB-230") },
         place("WEB-221"),
@@ -571,7 +578,7 @@ it.effect(
       ]);
       // An issue that changed moves to the list's head: its order is another.
       site.issue("WEB-180").updated = START + MINUTE;
-      yield* snapshot.check;
+      yield* snapshot.checkList;
       expect(sent.at(-1)).toEqual(["WEB-180", ...order.filter((key) => key !== "WEB-180")]);
     }) as Effect.Effect<void>,
 );
