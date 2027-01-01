@@ -3,7 +3,7 @@
 // a new line, Markdown in and Jira's format out.
 import { useCall, useRead } from "@matter/sdk/window";
 import { ProblemNotice, relativeTime, TextAreaField, useNow } from "@matter/ui";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { adfOf } from "../../src/adf/adf.ts";
 import { type CommentsPage, issuesService } from "../../src/service.ts";
@@ -11,7 +11,16 @@ import { Adf, type Drawing } from "./Adf.tsx";
 
 type Shown = (typeof CommentsPage.Type)["comments"][number];
 
-function Comment({ comment, drawing, now }: { comment: Shown; drawing: Drawing; now: number }) {
+/** Drawn again as it or the time changes, not for each letter typed under it. */
+const Comment = memo(function Comment({
+  comment,
+  drawing,
+  now,
+}: {
+  comment: Shown;
+  drawing: Drawing;
+  now: number;
+}) {
   const body = adfOf(comment.body);
   return (
     <li className="jira-comment">
@@ -24,7 +33,7 @@ function Comment({ comment, drawing, now }: { comment: Shown; drawing: Drawing; 
       {body !== null && <Adf doc={body} drawing={drawing} />}
     </li>
   );
-}
+});
 
 export function Comments({
   issueKey,

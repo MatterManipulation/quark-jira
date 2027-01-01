@@ -214,9 +214,14 @@
 
 /* A row: its key and what it belongs to, the quick buttons' room at that
    line's end; its title under them, its status at the title's end where
-   it says more than the heading. */
+   it says more than the heading. Out of sight it is laid out only as it
+   comes near, and until then holds its two lines' height; its focus ring
+   is drawn outside it. */
 .jira-row-item {
   position: relative;
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(35px + 1.45 * 0.74rem);
+  overflow-clip-margin: 3px;
   animation: jira-row-arrive var(--matter-motion-arrive) var(--matter-ease-out);
 }
 @keyframes jira-row-arrive {

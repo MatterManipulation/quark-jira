@@ -17,7 +17,15 @@ import {
   useSidebar,
   useWindowKeys,
 } from "@matter/ui";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  startTransition,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   askingOf,
   groupsOf,
@@ -46,6 +54,32 @@ function useClock(next: number) {
     return () => clearTimeout(timer);
   }, [next]);
   return now;
+}
+
+/** The search field. What is typed is its own, so a letter shows at once and
+ * the rows are drawn after it; Enter is told what is typed, not what is drawn. */
+function Search({
+  onValue,
+  onEnter,
+  ...rest
+}: Omit<ComponentProps<typeof SearchField>, "value" | "onKeyDown"> & {
+  /** Whether it opened an issue. */
+  onEnter: (typed: string) => boolean;
+}) {
+  const [typed, setTyped] = useState("");
+  return (
+    <SearchField
+      {...rest}
+      value={typed}
+      onValue={(value) => {
+        setTyped(value);
+        startTransition(() => onValue(value));
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && onEnter(typed.trim())) event.preventDefault();
+      }}
+    />
+  );
 }
 
 /** A group under its heading. */
@@ -279,21 +313,18 @@ export function List({
   return (
     <div className="jira-sidebar">
       <header className="jira-sidebar-head">
-        <SearchField
+        <Search
           ref={search}
           variant="quiet"
           className="jira-search"
           label="Search issues"
           placeholder="Search"
           maxLength={200}
-          value={query}
           onValue={setQuery}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            const first = typedKey ?? found[0]?.key;
-            if (first === undefined) return;
-            event.preventDefault();
-            open(first);
+          onEnter={(typed) => {
+            const first = keyIn(typed) ?? (typed === "" ? null : matching(issues, typed)[0]?.key);
+            if (first) open(first);
+            return Boolean(first);
           }}
           aria-keyshortcuts={searchKeys?.keys}
         />

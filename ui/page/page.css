@@ -126,6 +126,11 @@
   flex-direction: column;
   gap: 20px;
 }
+/* The window gives it its room, so the comment box growing under it lays
+   out nothing in it. */
+.jira-page[data-place="window"] .jira-page-body {
+  contain: size layout;
+}
 .jira-page[data-place="pane"] .jira-page-body {
   padding: 14px 14px 0;
 }
