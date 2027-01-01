@@ -165,6 +165,9 @@ export const issuesService = defineService("issues", {
   kept: KeptState,
   /** Whether the list has been read since the site was connected. */
   loaded: Schema.Boolean,
+  /** Whether Jira has more issues of yours, or that you watch, than the list
+   * holds: it holds those changed last. */
+  cut: Schema.Struct({ yours: Schema.Boolean, watching: Schema.Boolean }),
   /** Why the list couldn't be read the last time, until it can. */
   failure: Schema.NullOr(Problem),
   change: ChangeLine,

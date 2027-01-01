@@ -24,7 +24,7 @@ const HOUR = 60 * 60 * 1000;
 const issuesNow = (): Issue[] => {
   const site = new FakeJira(siteAt(NOW), NOW);
   const ask = requests.search({
-    jql: "(assignee = currentUser()",
+    jql: "project in (WEB, OPS)",
     fields: ["*all"],
     expand: "transitions",
     max: 100,
@@ -79,6 +79,7 @@ const draw = async (element: ReactNode, change: ChangeLine = null) => {
   run.set(issuesService.activity, asked);
   run.set(issuesService.kept, { seen: {}, snoozed: {}, pulled: {}, since: NOW - 24 * HOUR });
   run.set(issuesService.loaded, true);
+  run.set(issuesService.cut, { yours: false, watching: false });
   run.set(issuesService.failure, null);
   run.set(issuesService.change, change);
   run.set(issuesService.made, { project: "WEB", type: "Task" });
@@ -315,6 +316,27 @@ test("the find card draws eight rows at most and says how many more", async () =
   );
   await act(async () => press(container.querySelector("button.jira-found-row")));
   expect(called).toEqual([{ name: "open_issue", input: { key: "WEB-1" } }]);
+});
+
+test("a list Jira has more for says so, yours and Watching each for itself", async () => {
+  const list = (watching: boolean) => (
+    <List
+      current={undefined}
+      watching={watching}
+      open={() => {}}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={() => {}}
+    />
+  );
+  const yours = await draw(list(false));
+  const watching = await draw(list(true));
+  for (const { run } of [yours, watching])
+    await act(async () => run.set(issuesService.cut, { yours: true, watching: false }));
+  expect(yours.container.querySelector(".jira-cut")?.textContent).toBe(
+    "Only those changed last. Jira has more.",
+  );
+  expect(watching.container.querySelector(".jira-cut")).toBeNull();
 });
 
 test("a description draws every node kind Jira documents, its attached picture read through the quark", async () => {

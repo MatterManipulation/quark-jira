@@ -8,7 +8,7 @@ import { groupsOf, type Kept } from "../src/inbox.ts";
 import { Http } from "../src/jira/http.ts";
 import type { Issue } from "../src/model.ts";
 import { issuesService, UNDO_MS } from "../src/service.ts";
-import { SNAPSHOT_JQL } from "../src/snapshot.ts";
+import { MOST, WATCHING_JQL, YOURS_JQL } from "../src/snapshot.ts";
 import { doc, EMAIL, FakeJira, ME, SAM, SITE, siteAt } from "./fake-jira.ts";
 import { advance, attaching, connected, recording, START, typesToken } from "./support.ts";
 
@@ -40,7 +40,7 @@ const statusOf = (run: Effect.Success<ReturnType<typeof connected>>["quark"], ke
   );
 
 it.effect(
-  "the list reads your issues in one search, and what asked for you only for those that changed",
+  "the list reads yours and those you watch in a search each, and what asked only for those that changed",
   () =>
     Effect.gen(function* () {
       const { quark: run, site } = yield* connected();
@@ -53,28 +53,70 @@ it.effect(
         doneRecently: ["WEB-199"],
         watching: ["OPS-12", "WEB-250"],
       });
-      // One search of the list, then one read of what asked, for the open ones of yours.
+      // Then one read of what asked, for the open ones of yours.
       const searches = site.jiraRequests.filter((each) => each.path === "/rest/api/3/search/jql");
       expect(searches.map((each) => (each.body as { jql: string }).jql)).toEqual([
-        SNAPSHOT_JQL,
+        YOURS_JQL,
+        WATCHING_JQL,
         "key in (WEB-214,WEB-221,WEB-230,WEB-231,WEB-200,WEB-240,WEB-180)",
       ]);
     }),
 );
 
-it.effect("a quiet hour on screen is thirty searches and nothing more", () =>
+/** Copies of an issue, each changed a minute before the last. */
+const copies = (site: FakeJira, of: string, count: number, from: number) =>
+  Array.from({ length: count }, (_, n) => ({
+    ...site.issue(of),
+    key: `${of}${n}`,
+    updated: from - n * MINUTE,
+  }));
+
+it.effect("however many you watch, none of yours is left out for them", () =>
+  Effect.gen(function* () {
+    const site = new FakeJira(siteAt(START), START);
+    site.issues.push(...copies(site, "WEB-250", MOST + 1, START));
+    const { quark: run, recorded } = yield* connected({ site, permissions: { read: true } });
+    expect((yield* groupsNow(run)).backlog).toEqual(["WEB-240", "WEB-180"]);
+    expect(recorded.palette.map(({ id }) => id)).toContain("WEB-180");
+    expect(yield* run.read(issuesService.cut)).toEqual({ yours: false, watching: true });
+    // Your own list is whole; a search of both isn't, and says so.
+    const yours = yield* run.agent.call(issuesService.findIssues, {});
+    expect(yours.note).toBeUndefined();
+    const found = yield* run.agent.call(issuesService.findIssues, { words: "old cart" });
+    expect(found.issues.map(({ key }) => key)).toEqual(["WEB-180"]);
+    expect(found.note).toContain("jql");
+  }),
+);
+
+it.effect("more of yours than the list holds is said where an agent's pages of it end", () =>
+  Effect.gen(function* () {
+    const site = new FakeJira(siteAt(START), START);
+    site.issues.push(...copies(site, "WEB-221", MOST, START - 400 * 60 * MINUTE));
+    const { quark: run } = yield* connected({ site, permissions: { read: true } });
+    expect(yield* run.read(issuesService.cut)).toEqual({ yours: true, watching: false });
+    const first = yield* run.agent.call(issuesService.findIssues, {});
+    expect(first.note).toBeUndefined();
+    const last = yield* run.agent.call(issuesService.findIssues, { next: String(MOST - 10) });
+    expect(last.next).toBeUndefined();
+    expect(last.note).toContain("jql");
+  }),
+);
+
+it.effect("a quiet hour on screen is two searches every two minutes and nothing more", () =>
   Effect.gen(function* () {
     const { quark: run, site } = yield* connected();
     const before = site.jiraRequests.length;
     for (let gap = 0; gap < 30; gap++) {
       yield* advance(site, 2 * MINUTE);
-      const expected = before + gap + 1;
+      const expected = before + 2 * (gap + 1);
       yield* run.until(issuesService.loaded, () => site.jiraRequests.length >= expected);
     }
     yield* advance(site, MINUTE);
     const asked = site.jiraRequests.slice(before);
-    expect(asked).toHaveLength(30);
-    expect(asked.every((each) => (each.body as { jql?: string }).jql === SNAPSHOT_JQL)).toBe(true);
+    expect(asked).toHaveLength(60);
+    expect(new Set(asked.map((each) => (each.body as { jql?: string }).jql))).toEqual(
+      new Set([YOURS_JQL, WATCHING_JQL]),
+    );
   }),
 );
 

@@ -146,6 +146,7 @@ export function List({
   const kept = useLive(issuesService.kept) as Kept;
   const connection = useLive(issuesService.connection);
   const loaded = useLive(issuesService.loaded);
+  const cut = useLive(issuesService.cut);
   const failure = useLive(issuesService.failure);
   const change = useLive(issuesService.change);
   const move = useCall(issuesService.move);
@@ -266,6 +267,7 @@ export function List({
   const newKeys = useCommandKeys(commands.newIssue);
   const searchKeys = useCommandKeys(commands.search);
 
+  const isCut = searching !== "" ? cut.yours || cut.watching : watching ? cut.watching : cut.yours;
   const changed = change?._tag === "changed" && now < change.at + UNDO_MS ? change : null;
   const empty =
     groups.needsYou.length +
@@ -393,6 +395,7 @@ export function List({
             </div>
           </>
         )}
+        {loaded && isCut && <p className="jira-cut">Only those changed last. Jira has more.</p>}
       </section>
       {/* What changed, and what Jira refused, take their own room at the
           foot: the list above gives up height at its bottom, so the rows

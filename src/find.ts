@@ -37,5 +37,7 @@ export const FindResult = Schema.Struct({
   issues: Schema.Array(Found),
   /** Pass as `next` for the page after; absent on the last page. */
   next: Schema.optionalKey(Schema.String),
+  /** On the last page of the person's list where it holds only part of it. */
+  note: Schema.optionalKey(Schema.String),
 });
 export type FindResult = typeof FindResult.Type;

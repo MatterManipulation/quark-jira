@@ -211,6 +211,12 @@
   color: var(--matter-text);
   background: var(--matter-hover);
 }
+.jira-cut {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  color: var(--matter-text-faint);
+}
 
 /* A row: its key and what it belongs to, the quick buttons' room at that
    line's end; its title under them, its status at the title's end where

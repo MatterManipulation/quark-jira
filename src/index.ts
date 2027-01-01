@@ -42,7 +42,7 @@ import type { Issue } from "./model.ts";
 import { makePages, pageMarkdown } from "./page.ts";
 import { commands, issuesService } from "./service.ts";
 import { makeSession } from "./session.ts";
-import { makeSnapshot, PACE, type Told } from "./snapshot.ts";
+import { MOST, makeSnapshot, PACE, type Told } from "./snapshot.ts";
 
 export const IssueGluon = Gluons.of("issue");
 
@@ -51,6 +51,9 @@ const FIRST_LOOK_MS = 24 * 60 * 60 * 1000;
 
 /** How long a snapshot an agent reads may be: older, it is read again first. */
 const FRESH_MS = 2 * 60 * 1000;
+
+/** What a find of the person's issues says at its end where their list was cut. */
+const CUT_NOTE = `Jira has more: only the ${MOST} changed last of the person's issues, and of those they watch, were looked through. Find others with jql.`;
 
 /** An issue as a find answers it; whose it is only where it isn't the person's. */
 const foundOf = (issue: Issue, me: string): Found => ({
@@ -92,6 +95,7 @@ export default defineQuark({
     const issues = yield* State.memory(issuesService.issues, []);
     const activity = yield* State.memory(issuesService.activity, {});
     const loaded = yield* State.memory(issuesService.loaded, false);
+    const cut = yield* State.memory(issuesService.cut, { yours: false, watching: false });
     const failure = yield* State.memory(issuesService.failure, null);
     const change = yield* State.memory(issuesService.change, null);
     const now = Clock.currentTimeMillis;
@@ -131,6 +135,7 @@ export default defineQuark({
       const ran = yield* Effect.exit(snapshot.check);
       yield* Ref.set(checkedAt, yield* now);
       if (ran._tag === "Success") {
+        yield* cut.set(ran.value);
         yield* loaded.set(true);
         yield* failure.set(null);
         return;
@@ -415,9 +420,15 @@ export default defineQuark({
             : matching(shown, input.words);
         const from = Number(input.next ?? 0) || 0;
         const page = ordered.slice(from, from + FIND_PAGE);
+        const { yours, watching } = yield* cut.get;
+        const isCut = yours || (watching && input.words !== undefined);
         return {
           issues: page.map((issue) => foundOf(issue, connected.me.accountId)),
-          ...(from + FIND_PAGE < ordered.length ? { next: String(from + FIND_PAGE) } : {}),
+          ...(from + FIND_PAGE < ordered.length
+            ? { next: String(from + FIND_PAGE) }
+            : isCut
+              ? { note: CUT_NOTE }
+              : {}),
         };
       });
 
@@ -435,6 +446,7 @@ export default defineQuark({
           activity,
           kept,
           loaded,
+          cut,
           failure,
           change,
           made,
