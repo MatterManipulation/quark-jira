@@ -92,16 +92,6 @@ it.effect(
         "WEB-180",
       ]);
       expect(yours.next).toBeUndefined();
-      const some = yield* quark.agent.call(issuesService.findIssues, { most: 3 });
-      expect(some.issues).toHaveLength(3);
-      expect(some).toMatchObject({ total: 7, next: "3" });
-      const rest = yield* quark.agent.call(issuesService.findIssues, { most: 10, next: "3" });
-      expect(rest.issues.map((each) => each.key)).toEqual([
-        "WEB-230",
-        "WEB-231",
-        "WEB-240",
-        "WEB-180",
-      ]);
     }),
 );
 
@@ -150,13 +140,6 @@ it.effect("JQL runs on the site as written, a page of 25 at a time", () =>
     });
     expect(again.issues[0]).toMatchObject({ group: "Needs you" });
     expect(again.leftOut).toBeUndefined();
-    // All of them at once, where asked.
-    const all = yield* quark.agent.call(issuesService.findIssues, {
-      jql: 'text ~ "old coupon"',
-      most: 35,
-    });
-    expect(all.issues).toHaveLength(30);
-    expect(all.next).toBeUndefined();
     // A site that won't count still answers what it found.
     site.override = (request) =>
       request.url.endsWith("/search/approximate-count") ? json(400, {}) : undefined;

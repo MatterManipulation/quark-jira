@@ -490,7 +490,6 @@ export default defineQuark({
     const find = (input: FindInput) =>
       Effect.gen(function* () {
         const connected = yield* session.connection;
-        const most = input.most ?? FIND_PAGE;
         if (input.jql !== undefined) {
           const answer = yield* decodePage(
             yield* session.ask(
@@ -498,7 +497,7 @@ export default defineQuark({
                 jql: input.jql,
                 fields: snapshot.fieldsFor(connected),
                 expand: "transitions",
-                max: most,
+                max: FIND_PAGE,
                 next: input.next,
               }),
             ),
@@ -531,11 +530,11 @@ export default defineQuark({
             ? [...groups.needsYou, ...groups.inProgress, ...groups.upNext, ...groups.backlog]
             : matching(shown, input.words);
         const from = Number(input.next ?? 0) || 0;
-        const page = ordered.slice(from, from + most);
+        const page = ordered.slice(from, from + FIND_PAGE);
         return {
           ...(from === 0 ? { total: ordered.length } : {}),
           issues: yield* rowsOf(page, connected.me.accountId),
-          ...(from + most < ordered.length ? { next: String(from + most) } : {}),
+          ...(from + FIND_PAGE < ordered.length ? { next: String(from + FIND_PAGE) } : {}),
         };
       });
 

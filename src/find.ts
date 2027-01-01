@@ -4,9 +4,6 @@
 import * as Schema from "effect/Schema";
 
 export const FIND_PAGE = 25;
-/** The most one find answers: with every title as long as Jira takes, and its
- * parent's, still under the 64 KB Matter lets an answer and its card hold. */
-export const FIND_MOST = 35;
 
 export const FindInput = Schema.Struct({
   words: Schema.optionalKey(
@@ -19,12 +16,6 @@ export const FindInput = Schema.Struct({
       description:
         "A JQL query, run on the site as written: a status or name the site hasn't is refused. Leave out for your own issues.",
     }).check(Schema.isMaxCodePoints(2000)),
-  ),
-  most: Schema.optionalKey(
-    Schema.Int.annotate({
-      description:
-        "How many to answer; 25 if left out. More only to name them all: `total` counts them.",
-    }).check(Schema.isBetween({ minimum: 1, maximum: FIND_MOST })),
   ),
   next: Schema.optionalKey(
     Schema.String.annotate({ description: "The `next` of the page before, for the next page." }),
