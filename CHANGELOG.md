@@ -4,6 +4,7 @@
 
 - A change to many issues shows right away and reaches Jira in seconds rather than one issue at a time, so a move's Undo usually comes while its line still shows. Where Jira asks to slow down for a moment, the change waits and goes on by itself.
 
+- When Jira stops answering, the window says so after twenty seconds, where it waited minutes.
 - An agent's `edit_issue` keeps a description holding what Markdown can't carry, as the page does: it says what the description holds (a table, a mention) and leaves it to be edited in Jira. Edit in Jira on the page says the same.
 
 - Jira, new: your issues as an inbox. What needs you first (assigned to you, a mention, a comment since you last looked), then what is in progress and what is up next, the active sprint first. Backlog, Snoozed and Done recently stay folded.
