@@ -7,6 +7,8 @@
 - When Jira stops answering, the window says so after twenty seconds, where it waited minutes.
 - Issues you picked together are let go once you act on them from their menu, so the next menu is the row's own.
 - An issue opens with its title and status at once, its description and comments following together, and one you go back to shows as you left it while it is read again; its description is edited once that is done. An agent's `read_issue` waits less too.
+- Typing keeps up on a slow computer: a letter in the search shows at once and the list follows it, rows out of sight wait until you come near, and a comment under a long thread types as freely as under none.
+
 - An agent's `edit_issue` keeps a description holding what Markdown can't carry, as the page does: it says what the description holds (a table, a mention) and leaves it to be edited in Jira. Edit in Jira on the page says the same.
 
 - Jira, new: your issues as an inbox. What needs you first (assigned to you, a mention, a comment since you last looked), then what is in progress and what is up next, the active sprint first. Backlog, Snoozed and Done recently stay folded.

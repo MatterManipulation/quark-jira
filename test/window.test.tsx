@@ -2,7 +2,7 @@
 import { testClient, testWindowPort } from "@matter/testing";
 import { act, type ReactNode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { adfOf } from "../src/adf/adf.ts";
 import { JiraUnreachable } from "../src/failures.ts";
 import { requests } from "../src/jira/api.ts";
@@ -13,6 +13,7 @@ import { FoundCard } from "../ui/held/FoundCard.tsx";
 import { IssueHeld } from "../ui/held/IssueHeld.tsx";
 import { List } from "../ui/list/List.tsx";
 import { Adf } from "../ui/page/Adf.tsx";
+import { Comments } from "../ui/page/Comments.tsx";
 import { IssuePage } from "../ui/page/IssuePage.tsx";
 import { CLOUD, doc, EMAIL, FakeJira, FIELDS, ME, SITE, siteAt, TOKEN } from "./fake-jira.ts";
 import EVERY_NODE from "./fixtures/every-node.json" with { type: "json" };
@@ -290,6 +291,12 @@ test("what changed shows with Undo where it can go back, and a refusal in Jira's
   );
 });
 
+/** Types `text` into `field` in place of what it held, as one press of a key does. */
+const typeInto = (field: HTMLInputElement | HTMLTextAreaElement, text: string) => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(field, text);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
 test("search finds by words and opens an issue by its key", async () => {
   const opened: string[] = [];
   const { container } = await draw(
@@ -304,12 +311,7 @@ test("search finds by words and opens an issue by its key", async () => {
   );
   const field = container.querySelector<HTMLInputElement>('input[aria-label="Search issues"]');
   if (field === null) throw new Error("A search field");
-  const type = async (text: string) =>
-    act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(field, text);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+  const type = async (text: string) => act(async () => typeInto(field, text));
   await type("platform");
   expect(rowsUnder(container, "Found")).toEqual(["WEB-214", "WEB-221", "WEB-230", "WEB-231"]);
   await type("ops-99");
@@ -318,6 +320,68 @@ test("search finds by words and opens an issue by its key", async () => {
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
   );
   expect(opened).toEqual(["OPS-99"]);
+});
+
+test("a letter shows before the rows it finds, and Enter opens the first of what is typed", async () => {
+  const opened: string[] = [];
+  const { container } = await draw(
+    <List
+      current={undefined}
+      watching={false}
+      open={(key) => opened.push(key)}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={() => {}}
+    />,
+  );
+  const field = container.querySelector<HTMLInputElement>('input[aria-label="Search issues"]');
+  if (field === null) throw new Error("A search field");
+  await act(async () => typeInto(field, "platform"));
+  const before = rowsUnder(container, "Found");
+  expect(before[0]).toBe("WEB-214");
+  await act(async () => {
+    typeInto(field, "coupon field");
+    expect(field.value).toBe("coupon field");
+    expect(rowsUnder(container, "Found")).toEqual(before);
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(opened).toEqual(["WEB-230"]);
+  expect(rowsUnder(container, "Found")).toEqual(["WEB-230"]);
+});
+
+test("a letter typed in the comment box draws no comment again", async () => {
+  const foot = document.createElement("footer");
+  document.body.append(foot);
+  mounted.push(() => foot.remove());
+  const comments = ["One", "Two"].map((words, at) => ({
+    id: String(at),
+    author: { accountId: ME.accountId, name: ME.displayName },
+    created: NOW - HOUR,
+    body: {
+      type: "doc",
+      version: 1,
+      content: [{ type: "paragraph", content: [{ type: "text", text: words }] }],
+    },
+  }));
+  const drawing = { issue: "WEB-214", images: [], openLink: () => {} };
+  const { container } = await draw(
+    <Comments
+      issueKey="WEB-214"
+      drawing={drawing}
+      latest={{ kind: "ready", value: { comments, earlier: 0 }, again: () => {} }}
+      said={undefined}
+      foot={foot}
+    />,
+  );
+  expect(container.querySelectorAll(".jira-comment")).toHaveLength(2);
+  const box = foot.querySelector("textarea");
+  if (box === null) throw new Error("A comment box");
+  // Each comment drawn writes its time once.
+  const drawn = vi.spyOn(Date.prototype, "toISOString");
+  await act(async () => typeInto(box, "L"));
+  expect(box.value).toBe("L");
+  expect(drawn).not.toHaveBeenCalled();
+  drawn.mockRestore();
 });
 
 test("a held issue says nothing at rest and why while it needs you", async () => {
