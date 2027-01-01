@@ -194,6 +194,12 @@ export const requests = {
       ...(input.next === undefined ? {} : { nextPageToken: input.next }),
     },
   }),
+  /** How many issues a query finds, by Jira's estimate. */
+  count: (jql: string): Ask => ({
+    method: "POST",
+    path: "/search/approximate-count",
+    body: { jql },
+  }),
   issue: (key: string, fields: readonly string[], expand: string): Ask => ({
     method: "GET",
     path: `/issue/${q(key)}?fields=${q(fields.join(","))}&expand=${q(expand)}`,

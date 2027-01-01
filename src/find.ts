@@ -13,7 +13,8 @@ export const FindInput = Schema.Struct({
   ),
   jql: Schema.optionalKey(
     Schema.String.annotate({
-      description: "A JQL query, run on the site as written. Leave out for your own issues.",
+      description:
+        "A JQL query, run on the site as written: a status or name the site hasn't is refused. Leave out for your own issues.",
     }).check(Schema.isMaxCodePoints(2000)),
   ),
   next: Schema.optionalKey(
@@ -26,6 +27,11 @@ export const Found = Schema.Struct({
   key: Schema.String,
   title: Schema.String,
   status: Schema.String,
+  priority: Schema.optionalKey(Schema.String),
+  /** Where the person's list has it, by the name its window shows. */
+  group: Schema.optionalKey(Schema.String),
+  /** Who last asked what of them and when (UTC), where it needs them. */
+  asks: Schema.optionalKey(Schema.String),
   parent: Schema.optionalKey(Schema.String),
   team: Schema.optionalKey(Schema.String),
   /** Whose it is, where it isn't the person's. */
@@ -34,7 +40,12 @@ export const Found = Schema.Struct({
 export type Found = typeof Found.Type;
 
 export const FindResult = Schema.Struct({
+  /** How many there are in all, on the first page; of a JQL search with
+   * more pages, Jira's own estimate. */
+  total: Schema.optionalKey(Schema.Finite),
   issues: Schema.Array(Found),
+  /** What the rows don't say, where the person's list wasn't read lately. */
+  leftOut: Schema.optionalKey(Schema.String),
   /** Pass as `next` for the page after; absent on the last page. */
   next: Schema.optionalKey(Schema.String),
   /** On the last page of the person's list where it holds only part of it. */
