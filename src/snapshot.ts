@@ -7,8 +7,9 @@ import type { StateWriteFailed } from "@matter/sdk";
 import type { GluonChanges, Palette } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import { NotConnected } from "./failures.ts";
 import { type Kept, seenAt } from "./inbox.ts";
-import { requests } from "./jira/api.ts";
+import { type Ask, requests } from "./jira/api.ts";
 import {
   activityOf,
   customFields,
@@ -106,6 +107,15 @@ export const makeSnapshot = (
       ...customFields(connection.fields),
     ];
 
+    /** Jira's answer to a check that began on `connection`: nobody's, so a
+     * failure, once that is gone or another. */
+    const askOn = (connection: Connection, request: Ask) =>
+      Effect.tap(session.ask(request), () =>
+        Effect.flatMap(session.connection, ({ cloudId }) =>
+          cloudId === connection.cloudId ? Effect.void : Effect.fail(new NotConnected()),
+        ),
+      );
+
     /** What asked for you on `keys`, read in pages of fifty. */
     const readActivity = (connection: Connection, keys: readonly string[]) =>
       Effect.forEach(
@@ -117,7 +127,8 @@ export const makeSnapshot = (
             let next: string | undefined;
             do {
               const answer = yield* decodePage(
-                yield* session.ask(
+                yield* askOn(
+                  connection,
                   requests.search({
                     jql: `key in (${some.join(",")})`,
                     fields: ["comment", "reporter", "created", "updated"],
@@ -155,7 +166,8 @@ export const makeSnapshot = (
       let next: string | undefined;
       do {
         const answer = yield* decodePage(
-          yield* session.ask(
+          yield* askOn(
+            connection,
             requests.search({
               jql: SNAPSHOT_JQL,
               fields: fieldsFor(connection),
@@ -169,8 +181,6 @@ export const makeSnapshot = (
         issues.push(...answer.issues.flatMap((raw) => issueOf(raw, connection.fields) ?? []));
         next = answer.nextPageToken ?? undefined;
       } while (next !== undefined && issues.length < MOST);
-      // Disconnected while it was read, the list is nobody's: this fails.
-      yield* session.connection;
       // A search that began before a change reread its issue must not undo
       // what that reread kept: the newer of the two wins.
       yield* Ref.update(

@@ -219,7 +219,7 @@ export interface Comment {
 
 const CommentWire = Schema.Struct({
   id: Schema.String,
-  author: Schema.optional(UserWire),
+  author: Schema.optional(Schema.NullOr(UserWire)),
   created: Schema.String,
   body: Schema.optional(Schema.Unknown),
 });
@@ -232,7 +232,7 @@ export const commentOf = (raw: unknown): Comment | null => {
     : {
         id: wire.id,
         author:
-          wire.author === undefined
+          wire.author == null
             ? null
             : { accountId: wire.author.accountId, name: wire.author.displayName },
         created: timeOf(wire.created),
@@ -241,7 +241,7 @@ export const commentOf = (raw: unknown): Comment | null => {
 };
 
 const HistoryWire = Schema.Struct({
-  author: Schema.optional(UserWire),
+  author: Schema.optional(Schema.NullOr(UserWire)),
   created: Schema.String,
   items: Schema.Array(
     Schema.Struct({ field: Schema.String, to: Schema.optional(Schema.NullOr(Schema.String)) }),
@@ -287,7 +287,7 @@ export const activityOf = (
     if (!history.items.some((item) => item.field === "assignee" && item.to === me)) continue;
     assignedInHistory = true;
     const by = history.author;
-    if (by !== undefined && by.accountId !== me)
+    if (by != null && by.accountId !== me)
       found.push({ kind: "assigned", at: timeOf(history.created), by: by.displayName });
   }
   const reporter = wire.fields.reporter;

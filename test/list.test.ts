@@ -10,7 +10,7 @@ import { Http } from "../src/jira/http.ts";
 import type { Issue } from "../src/model.ts";
 import { issuesService, UNDO_MS } from "../src/service.ts";
 import { SNAPSHOT_JQL } from "../src/snapshot.ts";
-import { doc, EMAIL, FakeJira, json, ME, SAM, SITE, siteAt } from "./fake-jira.ts";
+import { CLOUD, doc, EMAIL, FakeJira, json, ME, SAM, SITE, siteAt } from "./fake-jira.ts";
 import { advance, attaching, connected, recording, START, typesToken } from "./support.ts";
 
 const MINUTE = 60 * 1000;
@@ -198,10 +198,86 @@ it.effect("a site disconnected while its list is read leaves nothing of it", () 
     expect(yield* run.read(issuesService.issues)).toEqual([]);
     expect(recorded.palette).toEqual([]);
     expect(yield* run.read(issuesService.loaded)).toBe(false);
-    // Connected again, its list doesn't start with that check's failure.
-    site.before = (request) => (request.url.endsWith("/search/jql") ? Effect.never : Effect.void);
-    yield* run.call(issuesService.connect, { site: SITE, email: EMAIL });
     expect(yield* run.read(issuesService.failure)).toBeNull();
+  }),
+);
+
+/** Has the fake answer as another site too, as far as its cloud's id. */
+const alsoAnotherSite = (site: FakeJira) => {
+  site.override = (request) =>
+    request.url.endsWith("/_edge/tenant_info")
+      ? json(200, { cloudId: "another-cloud" })
+      : request.url.includes("/another-cloud/")
+        ? site.answer({ ...request, url: request.url.replace("another-cloud", CLOUD) })
+        : undefined;
+};
+const ANOTHER = { site: "another.atlassian.net", email: EMAIL };
+
+for (const [half, held] of [
+  ["its list", (request: { url: string }) => request.url.endsWith("/search/jql")],
+  ["what asks", (request: { body?: string }) => readsActivity(request)],
+] as const)
+  it.effect(`another site connected while ${half} is read gets nothing of the one before`, () =>
+    Effect.gen(function* () {
+      const { quark: run, site, recorded } = yield* connected();
+      yield* advance(site, MINUTE);
+      comments(site, "WEB-230", "Can you look?");
+      const reached = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      site.before = (request) =>
+        held(request)
+          ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate))
+          : Effect.void;
+      const checking = yield* Effect.forkChild(Effect.exit(run.call(issuesService.refresh)));
+      yield* Deferred.await(reached);
+      alsoAnotherSite(site);
+      yield* run.call(issuesService.connect, ANOTHER);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(checking);
+      expect(yield* run.read(issuesService.issues)).toEqual([]);
+      expect(yield* run.read(issuesService.activity)).toEqual({});
+      expect(recorded.palette).toEqual([]);
+      expect(yield* run.read(issuesService.loaded)).toBe(false);
+      expect(yield* run.read(issuesService.failure)).toBeNull();
+    }),
+  );
+
+it.effect("an agent's find waits for the list of a site just connected", () =>
+  Effect.gen(function* () {
+    const { quark: run, site } = yield* connected({ permissions: { read: true } });
+    yield* run.call(issuesService.refresh);
+    site.failNext = [503];
+    yield* Effect.exit(run.call(issuesService.refresh));
+    const gate = yield* Deferred.make<void>();
+    site.before = (request) =>
+      request.url.endsWith("/search/jql") ? Deferred.await(gate) : Effect.void;
+    alsoAnotherSite(site);
+    yield* run.call(issuesService.connect, ANOTHER);
+    // Nor does it start with the failure of the site before.
+    expect(yield* run.read(issuesService.failure)).toBeNull();
+    const finding = yield* Effect.forkChild(run.agent.call(issuesService.findIssues, {}));
+    yield* advance(site, 1000);
+    yield* Deferred.succeed(gate, undefined);
+    expect((yield* Fiber.join(finding)).issues[0]?.key).toBe("WEB-214");
+  }),
+);
+
+it.effect("a refresh that fails or is cut short leaves a fresh list fresh", () =>
+  Effect.gen(function* () {
+    const { quark: run, site } = yield* connected({ permissions: { read: true } });
+    yield* run.call(issuesService.refresh);
+    site.failNext = [503];
+    yield* Effect.exit(run.call(issuesService.refresh));
+    const reached = yield* Deferred.make<void>();
+    site.before = () => Effect.andThen(Deferred.succeed(reached, undefined), Effect.never);
+    const refreshing = yield* Effect.forkChild(run.call(issuesService.refresh));
+    yield* Deferred.await(reached);
+    yield* Fiber.interrupt(refreshing);
+    site.before = () => Effect.void;
+    site.asked = [];
+    const found = yield* run.agent.call(issuesService.findIssues, {});
+    expect(found.issues[0]?.key).toBe("WEB-214");
+    expect(site.jiraRequests).toEqual([]);
   }),
 );
 

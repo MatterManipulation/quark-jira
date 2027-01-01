@@ -32,6 +32,7 @@ import {
   NoIssueTypes,
   NoProjects,
   NoSuchIssue,
+  NotConnected,
 } from "./failures.ts";
 import { FIND_PAGE, type Found } from "./find.ts";
 import { groupsOf, matching } from "./inbox.ts";
@@ -124,19 +125,23 @@ export default defineQuark({
     const changes = yield* makeChanges(session, snapshot, { change, look }, lane, now);
     const pages = makePages(session, snapshot);
 
-    /** When the last check ended, for an agent's fresh read: never while one
-     * runs or once it failed, as what asks for the person may be missing. */
+    /** When the last check ended, for an agent's fresh read: never from a new
+     * list until what asks for the person on it is read, as that is missing. */
     const checkedAt = yield* Ref.make(Number.NEGATIVE_INFINITY);
     const check = Effect.gen(function* () {
-      if ((yield* connection.get).connected === null) return;
-      yield* Ref.set(checkedAt, Number.NEGATIVE_INFINITY);
+      const began = (yield* connection.get).connected;
+      if (began === null) return;
       const ran = yield* Effect.exit(
         Effect.gen(function* () {
           yield* snapshot.checkList;
+          yield* Ref.set(checkedAt, Number.NEGATIVE_INFINITY);
           yield* loaded.set(true);
           yield* snapshot.checkActivity(yield* kept.get);
         }),
       );
+      // Of a connection gone or another by now: how it ended isn't this one's.
+      if ((yield* connection.get).connected?.cloudId !== began.cloudId)
+        return yield* new NotConnected();
       if (ran._tag === "Success") {
         yield* Ref.set(checkedAt, yield* now);
         yield* failure.set(null);
@@ -192,6 +197,7 @@ export default defineQuark({
             yield* made.set(null);
           }
           yield* snapshot.clear;
+          yield* Ref.set(checkedAt, Number.NEGATIVE_INFINITY);
           yield* loaded.set(false);
           yield* failure.set(null);
         }).pipe(Effect.orDie, Effect.uninterruptible);
