@@ -380,9 +380,11 @@ export default defineQuark({
 
     const readMarkdown = (key: string) =>
       Effect.gen(function* () {
-        const read = yield* pages.read(key);
-        const comments = yield* pages.comments(key);
-        return pageMarkdown(read, comments);
+        const [read, comments] = yield* Effect.all(
+          [pages.read(key), Effect.exit(pages.comments(key))],
+          { concurrency: 2 },
+        );
+        return pageMarkdown(read, yield* comments);
       });
 
     /** Your issues by words, or the site's by JQL, a page at a time. */

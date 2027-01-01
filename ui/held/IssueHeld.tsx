@@ -37,6 +37,7 @@ export function IssueHeld({ id, place, framed, open, client }: GluonProps<typeof
     return (
       <div className="jira-held-pane">
         <IssuePage
+          key={id}
           issueKey={id}
           open={(key) => open("inbox", { key })}
           client={client}
