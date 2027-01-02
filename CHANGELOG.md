@@ -5,7 +5,8 @@
 - On a phone Jira opens on your issues, two lines each: the title and when it changed, then its key, why it needs you or whose it is, and its state. Search and **New issue** are in the bar at the foot; **Your issues** or **Watching**, and your site, are in the list's **…**. Hold a row for what it offers.
 - On a phone an issue is one page to scroll: its title, its state as the button that moves it, the text and the comments, with **Add a comment** in the bar. Its **…** has what its row offers and **Edit description**. What changed, with **Undo**, and what Jira refused show there too.
 - A comment you were writing is there again when you come back to its issue, until you send or clear it, and a description until **Save** or **Cancel**. An issue that couldn't be read stays in **Needs you**.
-- On a phone a new line you type in a comment is a line break in Jira too, a title is saved by **Save** or the keyboard's **Done**, never by going back, and **Save** says so first when the description changed in Jira since you began.
+- On a phone a new line you type in a comment is a line break in Jira too, a title is saved by **Save** or the keyboard's **Done**, never by going back.
+- When a description changed in Jira since you began to edit it, **Save** says so first, on a phone and on a computer. Save again to replace it with yours, or **Cancel** to see it.
 - A title Jira didn't take stays written until it does, a description takes no more words while it is saved, and what you save on an issue outside your list shows at once.
 
 - A change to many issues shows right away and reaches Jira in seconds rather than one issue at a time, so a move's Undo usually comes while its line still shows. Where Jira asks to slow down for a moment, the change waits and goes on by itself.

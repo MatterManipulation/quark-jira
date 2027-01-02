@@ -269,16 +269,15 @@ function DescriptionEditor({
 }) {
   const draft = useDraft(at);
   const save = useCall(issuesService.setDescription);
-  const hand = useInHand();
   const warned = save.problem?.code === "DESCRIPTION_CHANGED";
   const close = () => {
     keepDraft(at, undefined);
     keepDraft(overAt, undefined);
   };
   const keep = async () => {
-    // In the hand it says first when Jira's changed since the person began. While
-    // that shows, Save replaces it and Cancel shows it.
-    const over = hand && !warned ? draftOf(overAt) : undefined;
+    // It says first when Jira's changed since the person began. While that
+    // shows, Save replaces it and Cancel shows it.
+    const over = !warned ? draftOf(overAt) : undefined;
     const ran = await save.run({
       key: issueKey,
       markdown: draft,

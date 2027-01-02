@@ -915,6 +915,30 @@ test("in the hand Save goes with what the person began from; Jira's changed, it 
   ]);
 });
 
+test("at the desk a description draft come back to says Jira's changed before Save replaces it", async () => {
+  const reading: Reading = { fails: false, description: "Before." };
+  const page = (key: string) => (
+    <IssuePage issueKey={key} open={() => {}} client={testClient()} head />
+  );
+  const { run, container, show } = await draw(page("WEB-214"), null, reading);
+  run.on(issuesService.setDescription, keepsNewer(reading));
+  await act(async () => press(container.querySelector('[aria-label="Edit description"]')));
+  await write(editor(container), "Mine.");
+  await show(page("WEB-221"));
+  reading.description = "Theirs.";
+  await show(page("WEB-214"));
+  expect(editor(container).value).toBe("Mine.");
+  await act(async () => press(named(container, "Save")));
+  expect(editor(container).value).toBe("Mine.");
+  expect(container.textContent).toContain(CHANGED);
+  await act(async () => press(named(container, "Save")));
+  expect(container.querySelector('textarea[aria-label="Description"]')).toBeNull();
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Mine.", over: "Before." },
+    { key: "WEB-214", markdown: "Mine." },
+  ]);
+});
+
 test("the yes to replace a changed description goes with its warning: coming back to the draft, Save asks again", async () => {
   const reading: Reading = { fails: false, description: "Before." };
   const { run, container, back, pick } = await drawWindow(reading);
@@ -988,9 +1012,8 @@ test("a description being saved takes no more writing, and nothing puts it away 
   expect(editor(container).value).toBe("Coupons round twice.");
   await act(async () => answer());
   expect(container.querySelector('textarea[aria-label="Description"]')).toBeNull();
-  // At the desk Save asks nothing first.
   expect(run.callsOf(issuesService.setDescription)).toEqual([
-    { key: "WEB-214", markdown: "Coupons round twice." },
+    { key: "WEB-214", markdown: "Coupons round twice.", over: "" },
   ]);
 });
 
