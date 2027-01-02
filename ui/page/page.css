@@ -549,6 +549,10 @@
   font-size: var(--matter-size-large);
   line-height: 1.25;
 }
+.jira-page[data-place="hand"] .jira-page-body :is(.jira-none, .jira-failure) {
+  margin: 0;
+  padding: 0;
+}
 .jira-hand-facts {
   display: flex;
   flex-direction: column;

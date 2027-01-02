@@ -34,7 +34,7 @@ import { commands, issuesService } from "../../src/service.ts";
 import { ChangeLine, useClock } from "../ChangeLine.tsx";
 import { type Acts, type Group, useActs } from "./acts.ts";
 import { NewIssue, NewIssueSheet } from "./NewIssue.tsx";
-import { Row, setMenu } from "./Row.tsx";
+import { HandRow, Row, setMenu } from "./Row.tsx";
 import { NOTHING_PICKED, pressed } from "./selection.ts";
 import "./list.css";
 
@@ -219,8 +219,9 @@ export function List({
     ]),
   ) as unknown as Acts;
 
+  const RowHere = hand ? HandRow : Row;
   const row = (issue: Issue, group: Group) => (
-    <Row
+    <RowHere
       key={issue.key}
       issue={issue}
       group={group}

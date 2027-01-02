@@ -567,22 +567,17 @@ function Opened({
       if (!missed()) void looked({ key: issueKey });
     };
   }, [beforeThem, looked, issueKey]);
+  const retry = () => {
+    again();
+    commentsAgain();
+  };
   const waiting =
     read.kind !== "failed" ? (
       <ListState tone="loading">Opening {issueKey}…</ListState>
     ) : hand ? (
       <div className="jira-none">
         <ProblemNotice problem={read.problem} />
-        <WindowDock
-          label={issueKey}
-          lead={{
-            label: "Try again",
-            onSelect: () => {
-              again();
-              commentsAgain();
-            },
-          }}
-        />
+        <WindowDock label={issueKey} lead={{ label: "Try again", onSelect: retry }} />
       </div>
     ) : (
       <ListState tone="danger">{read.problem.message}</ListState>
@@ -604,7 +599,20 @@ function Opened({
   const title = (
     <Title issue={issue} at={draftAt(account, issueKey, "title")} hand={hand} saved={saved} />
   );
-  const stale = read.kind === "failed" && last && <ProblemNotice problem={read.problem} />;
+  // Over its kept copy the bar has the comment: what tries again is beside why.
+  const stale =
+    read.kind === "failed" &&
+    last &&
+    (hand ? (
+      <div className="jira-failure">
+        <ProblemNotice problem={read.problem} />
+        <Button size="sm" variant="ghost" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <ProblemNotice problem={read.problem} />
+    ));
   const description = last && (
     <Description
       page={last}

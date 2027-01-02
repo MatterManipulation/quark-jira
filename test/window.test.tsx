@@ -181,7 +181,13 @@ const draw = async (
     root.unmount();
     container.remove();
   });
-  return { run, container, show, back: () => act(async () => void frame.back()) };
+  return {
+    run,
+    container,
+    show,
+    back: () => act(async () => void frame.back()),
+    widen: () => act(async () => frame.setCompact(false)),
+  };
 };
 
 const headings = (container: HTMLElement) =>
@@ -1354,4 +1360,95 @@ test("earlier comments asked for over a kept copy show none twice", async () => 
   const back = await open("WEB-214");
   await act(async () => press(back.container.querySelector(".jira-more")));
   expect(commentsIn(back.container)).toEqual(["zeroth", "first", "second"]);
+});
+
+test("in the hand an issue's title and state are there at once with what its row offers, its description once it is read", async () => {
+  page.hand = true;
+  const { jira, open } = reading();
+  const first = await open("WEB-214", true);
+  expect(heading(first.container)).toBe("Payment page shows the wrong total after a coupon");
+  expect(first.container.querySelector('[aria-label="Status: In Review"]')).not.toBeNull();
+  expect(named(first.container, "Unassign")).toBeTruthy();
+  expect(first.container.textContent).toContain("Opening WEB-214…");
+  expect(named(first.container, "Edit description")).toBeUndefined();
+  await first.release();
+  expect(commentsIn(first.container)).toEqual(["first", "second"]);
+  expect(named(first.container, "Edit description")).toBeTruthy();
+  expect(first.asked()).toEqual({ issue: 1, comments: 1 });
+  // Gone back to, it shows as it was left, edited only once it is read again.
+  jira.comments.push("third");
+  const back = await open("WEB-214", true);
+  expect(commentsIn(back.container)).toEqual(["first", "second"]);
+  expect(named(back.container, "Edit description")).toBeUndefined();
+  await back.release();
+  expect(commentsIn(back.container)).toEqual(["first", "second", "third"]);
+  expect(named(back.container, "Edit description")).toBeTruthy();
+});
+
+test("in the hand an issue gone back to that couldn't be read again says so once over its kept copy, and tries again", async () => {
+  page.hand = true;
+  const connectedAs = structuredClone(connection);
+  const jira: Reading = { fails: false, description: "Before." };
+  const open = () =>
+    draw(
+      <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+      null,
+      jira,
+      connectedAs,
+    );
+  await open();
+  Object.assign(jira, { fails: true, commentsFail: true });
+  const { container } = await open();
+  const described = () => container.querySelector(".jira-description")?.textContent;
+  expect(described()).toBe("Before.");
+  expect((container.textContent ?? "").split("Jira didn't answer.")).toHaveLength(2);
+  Object.assign(jira, { fails: false, commentsFail: false, description: "After." });
+  await act(async () => press(named(container, "Try again")));
+  expect(described()).toBe("After.");
+  expect(container.textContent).not.toContain("Jira didn't answer.");
+});
+
+test("what is saved on an issue of the list is read again once, as the list sees it", async () => {
+  page.hand = true;
+  const { jira, listed, open } = reading();
+  const drawn = await open();
+  drawn.run.on(issuesService.retitle, () => {
+    jira.updated = listed.updated + 1;
+    drawn.run.set(
+      issuesService.issues,
+      issuesNow().map((each) =>
+        each.key === "WEB-214"
+          ? { ...each, title: "Coupon total", updated: each.updated + 1 }
+          : each,
+      ),
+    );
+  });
+  await writeTitle(drawn.container, "Coupon total");
+  await strike(titleField(drawn.container), "Enter");
+  expect(heading(drawn.container)).toBe("Coupon total");
+  expect(drawn.asked()).toEqual({ issue: 2, comments: 2 });
+});
+
+test("in the hand the list says what Jira has more of, and a phone turned wide keeps what was searched", async () => {
+  page.hand = true;
+  const drawn = await draw(
+    <List
+      current={undefined}
+      watching={false}
+      open={() => {}}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={() => {}}
+    />,
+  );
+  const cut = () => drawn.container.querySelector(".jira-cut")?.textContent;
+  expect(cut()).toBeUndefined();
+  await act(async () => drawn.run.set(issuesService.cut, { yours: true, watching: false }));
+  expect(cut()).toBe("Only those changed last. Jira has more.");
+  await searchOf(drawn.container).type("no such words");
+  expect(drawn.container.querySelector(".jira-none")?.textContent).toBe(
+    "None of those changed last has those words.",
+  );
+  await drawn.widen();
+  expect(searchOf(drawn.container).field.value).toBe("no such words");
 });

@@ -520,6 +520,21 @@ button.jira-quick:focus-visible {
   padding: 0 var(--matter-gutter);
   font-size: var(--matter-size-small);
 }
+/* Out of sight, laid out only as it comes near, as the desk's are. */
+.jira-line-item {
+  content-visibility: auto;
+  contain-intrinsic-height: auto
+    max(
+      var(--matter-row-tall),
+      calc(18px + 1.35 * (var(--matter-size-body) + var(--matter-size-small)))
+    );
+  overflow-clip-margin: 3px;
+}
+@supports not (overflow-clip-margin: 3px) {
+  .jira-line-item:has(:focus-visible) {
+    content-visibility: visible;
+  }
+}
 .jira-line-row {
   appearance: none;
   display: grid;
@@ -567,6 +582,11 @@ li[data-menu] > .jira-line-row {
   justify-self: end;
   font-size: var(--matter-size-caption);
   font-weight: 500;
+}
+.jira-sidebar[data-place="hand"] .jira-cut {
+  padding: 6px var(--matter-gutter);
+  font-size: var(--matter-size-small);
+  color: var(--matter-text-secondary);
 }
 /* Nothing there, where the first row would be. */
 .jira-none {

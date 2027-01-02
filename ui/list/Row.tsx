@@ -15,7 +15,6 @@ import {
   relativeTime,
   Tooltip,
   useActionMenu,
-  useInHand,
   useNow,
 } from "@matter/ui";
 import { askingWords, nextMove, snoozeChoices } from "../../src/inbox.ts";
@@ -361,19 +360,11 @@ const PLAIN: Partial<Record<Group, string>> = {
 export const statusSaid = (group: Group, status: Issue["status"]) =>
   PLAIN[group] !== status.name.trim().toLowerCase();
 
-export function Row({
-  issue,
-  group,
-  asking,
-  me,
-  site,
-  current,
-  picked,
-  press,
-  set,
-  acts,
-  pickedNote,
-}: {
+/** Whose it is, where it isn't the person's. */
+const whoseOf = (issue: Issue, me: string) =>
+  issue.assignee?.accountId === me ? null : (issue.assignee?.name ?? "Unassigned");
+
+interface RowProps {
   issue: Issue;
   group: Group;
   asking: Activity | null;
@@ -386,39 +377,57 @@ export function Row({
   set: { readonly label: string; readonly groups: () => MenuGroups } | null;
   acts: Acts;
   pickedNote: string;
-}) {
+}
+
+/** A row in the hand: two lines, when it changed, and its menu by a hold. */
+export function HandRow({ issue, group, asking, me, site, current, acts }: RowProps) {
+  const menu = useActionMenu();
+  const whose = whoseOf(issue, me);
+  const now = useNow();
+  return (
+    <li className="jira-line-item" data-menu={menu.open || undefined} {...menu.target}>
+      <button
+        type="button"
+        className="jira-line-row"
+        aria-current={current ? "page" : undefined}
+        onClick={() => acts.open(issue.key)}
+      >
+        <span className="jira-line-title">{issue.title}</span>
+        <time className="jira-line-time" dateTime={new Date(issue.updated).toISOString()}>
+          {relativeTime(issue.updated, now)}
+        </time>
+        <span className="jira-line-about" data-asking={asking !== null || undefined}>
+          {[issue.key, asking === null ? whose : askingWords(asking)].filter(Boolean).join(" · ")}
+        </span>
+        <StatusMark status={issue.status} />
+      </button>
+      <ActionMenu
+        menu={menu}
+        label={`More for ${issue.key}`}
+        name={issue.title}
+        detail={issue.key}
+        groups={issueMenu({ issue, me, site, snoozed: group === "snoozed", current, acts })}
+      />
+    </li>
+  );
+}
+
+export function Row({
+  issue,
+  group,
+  asking,
+  me,
+  site,
+  current,
+  picked,
+  press,
+  set,
+  acts,
+  pickedNote,
+}: RowProps) {
   const menu = useActionMenu();
   const parts = quickOf(issue, group, me);
-  const whose = issue.assignee?.accountId === me ? null : (issue.assignee?.name ?? "Unassigned");
-  const context = contextOf(issue, asking, whose);
-  const now = useNow();
-  if (useInHand())
-    return (
-      <li data-menu={menu.open || undefined} {...menu.target}>
-        <button
-          type="button"
-          className="jira-line-row"
-          aria-current={current ? "page" : undefined}
-          onClick={() => acts.open(issue.key)}
-        >
-          <span className="jira-line-title">{issue.title}</span>
-          <time className="jira-line-time" dateTime={new Date(issue.updated).toISOString()}>
-            {relativeTime(issue.updated, now)}
-          </time>
-          <span className="jira-line-about" data-asking={asking !== null || undefined}>
-            {[issue.key, asking === null ? whose : askingWords(asking)].filter(Boolean).join(" · ")}
-          </span>
-          <StatusMark status={issue.status} />
-        </button>
-        <ActionMenu
-          menu={menu}
-          label={`More for ${issue.key}`}
-          name={issue.title}
-          detail={issue.key}
-          groups={issueMenu({ issue, me, site, snoozed: group === "snoozed", current, acts })}
-        />
-      </li>
-    );
+  const context = contextOf(issue, asking, whoseOf(issue, me));
   return (
     <li className="jira-row-item" data-menu={menu.open || undefined} {...menu.target}>
       <button
