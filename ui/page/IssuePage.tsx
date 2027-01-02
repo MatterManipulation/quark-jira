@@ -22,7 +22,7 @@ import {
   WindowActions,
   WindowDock,
 } from "@matter/ui";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ComponentProps, useEffect, useEffectEvent, useRef, useState } from "react";
 import { adfOf } from "../../src/adf/adf.ts";
 import { beyondMarkdown, beyondMarkdownLine } from "../../src/adf/markdownable.ts";
 import { toMarkdown } from "../../src/adf/to-markdown.ts";
@@ -36,6 +36,7 @@ import { StatusMark } from "../StatusMark.tsx";
 import { Adf, type Drawing } from "./Adf.tsx";
 import { Comments } from "./Comments.tsx";
 import { draftAt, draftOf, keepDraft, useDraft, useHasDraft } from "./drafts.ts";
+import { answerOf, useKept } from "./kept.ts";
 import "./page.css";
 
 /** What ends an edit in its place: Cancel lets it go, Save sends it to Jira. */
@@ -66,12 +67,12 @@ function Title({
   issue,
   at,
   hand,
-  again,
+  saved,
 }: {
   issue: Issue;
   at: string;
   hand: boolean;
-  again: () => void;
+  saved: () => void;
 }) {
   const retitle = useCall(issuesService.retitle);
   const [draft, setWords] = useState((hand && draftOf(at)) || null);
@@ -86,7 +87,7 @@ function Title({
   const keep = async () => {
     if (changed && !(await retitle.run({ key: issue.key, title })).ok) return;
     setDraft(null);
-    if (changed) again();
+    if (changed) saved();
   };
   return (
     <>
@@ -253,6 +254,7 @@ function DescriptionEditor({
   at,
   overAt,
   began,
+  saved,
   again,
 }: {
   issueKey: string;
@@ -261,6 +263,7 @@ function DescriptionEditor({
   overAt: string;
   /** The person just asked to write it, and hasn't come back to it. */
   began: boolean;
+  saved: () => void;
   /** Reads the issue again. */
   again: () => void;
 }) {
@@ -281,8 +284,10 @@ function DescriptionEditor({
       markdown: draft,
       ...(over !== undefined && { over }),
     });
-    if (ran.ok) close();
-    if (ran.ok || ran.problem?.code === "DESCRIPTION_CHANGED") again();
+    if (ran.ok) {
+      close();
+      saved();
+    } else if (ran.problem?.code === "DESCRIPTION_CHANGED") again();
   };
   return (
     <div className="jira-description-edit">
@@ -314,6 +319,7 @@ function Description({
   drawing,
   client,
   hand,
+  fresh,
   editing,
   write,
 }: {
@@ -322,8 +328,10 @@ function Description({
   client: QuarkClient;
   /** Edited from the page's "…" there, with no button beside it. */
   hand: boolean;
+  /** The page is as Jira last answered: from an older copy, nothing is edited. */
+  fresh: boolean;
   /** What is being written in its place, while it is. */
-  editing: { at: string; overAt: string; began: boolean; again: () => void } | undefined;
+  editing: Omit<ComponentProps<typeof DescriptionEditor>, "issueKey"> | undefined;
   /** Starts writing it, from these words. */
   write: (markdown: string) => void;
 }) {
@@ -333,7 +341,12 @@ function Description({
   if (doc === null && hand) return null;
   if (doc === null)
     return (
-      <button type="button" className="jira-description-add" onClick={() => write("")}>
+      <button
+        type="button"
+        className="jira-description-add"
+        disabled={!fresh}
+        onClick={() => write("")}
+      >
         Add a description
       </button>
     );
@@ -354,6 +367,7 @@ function Description({
             className="jira-description-edit-press"
             icon={<Icon name="pencil" />}
             aria-label={editable ? "Edit description" : "Edit in Jira"}
+            disabled={editable && !fresh}
             onClick={() => (editable ? write(toMarkdown(doc)) : void client.openExternal(page.url))}
           />
         </Tooltip>
@@ -430,8 +444,8 @@ function MoreFields({ fields }: { fields: Page["more"] }) {
   );
 }
 
-/** The page's "…" in the hand: what the issue's row offers by a hold, and its
- * description where it can be written here. */
+/** The page's "…" in the hand: what the issue's row offers by a hold, there
+ * before the issue is read, and its description where it can be written here. */
 function IssueActs({
   page,
   issue,
@@ -441,7 +455,8 @@ function IssueActs({
   open,
   openSite,
 }: {
-  page: Page;
+  /** The issue as Jira last answered; none from an older copy. */
+  page: Page | undefined;
   issue: Issue;
   me: string;
   site: string;
@@ -452,19 +467,19 @@ function IssueActs({
 }) {
   const kept = useLive(issuesService.kept);
   const acts = useActs(site, open, openSite);
-  const { doc, held } = describedBy(page);
+  const described = page && describedBy(page);
   const snoozed = (kept.snoozed[issue.key]?.until ?? 0) > Date.now();
   return (
     <WindowActions
       more={[
-        ...(held.length > 0 || edit === undefined
+        ...(described === undefined || described.held.length > 0 || edit === undefined
           ? []
           : [
               [
                 {
-                  label: doc === null ? "Add a description" : "Edit description",
+                  label: described.doc === null ? "Add a description" : "Edit description",
                   icon: "pencil" as const,
-                  onSelect: () => edit(doc === null ? "" : toMarkdown(doc)),
+                  onSelect: () => edit(described.doc === null ? "" : toMarkdown(described.doc)),
                 },
               ],
             ]),
@@ -474,14 +489,24 @@ function IssueActs({
   );
 }
 
-export function IssuePage({
+/** An issue's page, begun anew for another issue or another connection. */
+export function IssuePage(props: Omit<ComponentProps<typeof Opened>, "on">) {
+  const on = useLive(issuesService.connection, ({ connected }) =>
+    connected === null ? "" : `${connected.site} ${connected.email}`,
+  );
+  return <Opened key={`${on} ${props.issueKey}`} on={on} {...props} />;
+}
+
+function Opened({
   issueKey,
+  on,
   open,
   client,
   head,
   looked,
 }: {
   issueKey: string;
+  on: string;
   open: (key: string) => void;
   client: QuarkClient;
   /** Its own head (the window's); a pane has Matter's over it. */
@@ -494,9 +519,14 @@ export function IssuePage({
     issues.find((each) => each.key === issueKey),
   );
   const connection = useLive(issuesService.connection);
-  const read = useRead(issuesService.read, { key: issueKey });
+  const read = useRead(issuesService.read, { key: issueKey, on });
   const openKeys = useCommandKeys(commands.openInJira);
   const [foot, setFoot] = useState<HTMLElement | null>(null);
+  // Asked for with the issue; drawn by Comments.
+  const comments = useRead(issuesService.comments, { key: issueKey, on });
+  const { again } = read;
+  const { again: commentsAgain } = comments;
+  const last = useKept(read, `${issueKey} page`);
   const site = connection.connected?.site ?? "";
   const me = connection.connected?.me.accountId ?? "";
   const account = `${site}/${me}`;
@@ -514,51 +544,79 @@ export function IssuePage({
   const inSight = useWindowInSight();
   // Back in the hand leaves the issue for the list, drawn on behind it.
   const away = hand && !inSight;
-  const { again } = read;
-  // Read again when the list sees the issue changed; away, once it is back in sight.
-  const [updated, setUpdated] = useState(live?.updated);
-  if (!away && updated !== live?.updated) setUpdated(live?.updated);
+  // Read again when the list sees the issue changed since it was read: once
+  // for each change, so a reread that fails isn't tried over and over. While
+  // it loads there is nothing to compare yet. Away, once it is back in sight.
+  const updated = live?.updated ?? 0;
+  const asked = useRef(updated);
+  const answer = answerOf(read);
+  const readAt = read.kind === "loading" ? undefined : answer?.issue.updated;
   useEffect(() => {
-    if (updated !== undefined) again();
-  }, [updated, again]);
-  const last =
-    read.kind === "ready"
-      ? read.value
-      : read.kind === "loading" || read.kind === "failed"
-        ? read.last
-        : undefined;
-  // Leaving an issue that was read counts as having looked at it; in the hand
-  // not while what is new on it is still to be read.
-  const beforeThem = last !== undefined && !away;
-  const [unread, setUnread] = useState(false);
-  const missed = useEffectEvent(() => hand && (unread || read.kind !== "ready"));
+    if (away || readAt === undefined || updated <= Math.max(readAt, asked.current)) return;
+    asked.current = updated;
+    again();
+    commentsAgain();
+  }, [away, readAt, updated, again, commentsAgain]);
+  // Leaving an issue that was read counts as having looked at it, not its kept
+  // copy; in the hand not while what is new on it is still to be read.
+  const beforeThem = answer !== undefined && !away;
+  const missed = useEffectEvent(() => hand && (read.kind !== "ready" || comments.kind !== "ready"));
   useEffect(() => {
     if (!beforeThem || looked === undefined) return;
     return () => {
       if (!missed()) void looked({ key: issueKey });
     };
   }, [beforeThem, looked, issueKey]);
-  if (last === undefined) {
-    if (read.kind === "failed" && hand)
-      return (
-        <div className="jira-none">
-          <ProblemNotice problem={read.problem} />
-          <WindowDock label={issueKey} lead={{ label: "Try again", onSelect: again }} />
-        </div>
-      );
-    if (read.kind === "failed") return <ListState tone="danger">{read.problem.message}</ListState>;
-    return <ListState tone="loading">Opening {issueKey}…</ListState>;
-  }
-  const issue = live ?? last.issue;
+  const waiting =
+    read.kind !== "failed" ? (
+      <ListState tone="loading">Opening {issueKey}…</ListState>
+    ) : hand ? (
+      <div className="jira-none">
+        <ProblemNotice problem={read.problem} />
+        <WindowDock
+          label={issueKey}
+          lead={{
+            label: "Try again",
+            onSelect: () => {
+              again();
+              commentsAgain();
+            },
+          }}
+        />
+      </div>
+    ) : (
+      <ListState tone="danger">{read.problem.message}</ListState>
+    );
+  // The list's issue draws the head at once; one it doesn't hold waits whole.
+  const issue = live ?? last?.issue;
+  if (issue === undefined || connection.connected === null) return waiting;
   const url = issueUrl(site, issue.key);
   const drawing: Drawing = {
     issue: issue.key,
-    images: last.images,
+    images: last?.images ?? [],
     openLink: (href) => void client.openExternal(href),
   };
-  const titleAt = draftAt(account, issueKey, "title");
-  const title = <Title key={titleAt} issue={issue} at={titleAt} hand={hand} again={again} />;
-  const related = (
+  const fresh = read.kind === "ready";
+  // The list sees what is saved on an issue of its own, which reads it again.
+  const saved = () => {
+    if (live === undefined) again();
+  };
+  const title = (
+    <Title issue={issue} at={draftAt(account, issueKey, "title")} hand={hand} saved={saved} />
+  );
+  const stale = read.kind === "failed" && last && <ProblemNotice problem={read.problem} />;
+  const description = last && (
+    <Description
+      page={last}
+      drawing={drawing}
+      client={client}
+      hand={hand}
+      fresh={fresh}
+      editing={editing ? { at, overAt, began, saved, again } : undefined}
+      write={write}
+    />
+  );
+  const related = last && (
     <>
       <Related
         title={issue.type === "Epic" ? "Issues in this epic" : "Subtasks"}
@@ -575,29 +633,18 @@ export function IssuePage({
         account={account}
         issueKey={issue.key}
         drawing={drawing}
-        updated={updated}
+        latest={comments}
+        said={read.kind === "failed" ? read.problem.message : undefined}
         foot={foot}
         hand={hand}
-        unread={setUnread}
       />
     </>
   );
-  const description = (
-    <Description
-      page={last}
-      drawing={drawing}
-      client={client}
-      hand={hand}
-      editing={editing ? { at, overAt, began, again } : undefined}
-      write={write}
-    />
-  );
-  const stale = read.kind === "failed" && <ProblemNotice problem={read.problem} />;
   if (hand)
     return (
       <article className="jira-page" data-place="hand">
         <IssueActs
-          page={last}
+          page={fresh ? last : undefined}
           issue={issue}
           me={me}
           site={site}
@@ -609,8 +656,9 @@ export function IssuePage({
           {title}
           <HandFacts issue={issue} />
           {stale}
+          {last === undefined && waiting}
           {description}
-          {issue.parent !== null && (
+          {last !== undefined && issue.parent !== null && (
             <Related
               title="Parent"
               rows={[{ key: issue.parent.key, title: issue.parent.title, status: "" }]}
@@ -652,6 +700,7 @@ export function IssuePage({
       <Facts issue={issue} me={me} open={open} />
       {stale}
       <div className="jira-page-body">
+        {last === undefined && waiting}
         {description}
         {related}
       </div>

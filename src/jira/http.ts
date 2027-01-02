@@ -1,7 +1,7 @@
-// One HTTP request to Atlassian: a redirect is never followed, the answer is
-// read to a limit, and the request ends with its caller. Every request the
-// quark makes goes through `Http.send`, so a test stands in for Atlassian
-// here and counts what was asked.
+// One HTTP request to Atlassian: a redirect is never followed, the answer
+// begins within twenty seconds and is read to a limit, and the request ends
+// with its caller. Every request the quark makes goes through `Http.send`, so
+// a test stands in for Atlassian here and counts what was asked.
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -26,6 +26,10 @@ export interface HttpAnswer {
 /** No answer: what Node threw, kept until a coded failure takes it as cause. */
 export class NoAnswer extends Data.TaggedError("NoAnswer")<{ readonly cause: unknown }> {}
 
+/** The longest Jira may take to begin an answer: less than the thirty seconds
+ * Matter gives a call, so its caller hears that Jira didn't answer. */
+const LONGEST_WAIT = "20 seconds";
+
 /** Reads `response`'s body to at most `maxBytes`, aborting past it. */
 const readCapped = async (response: Response, maxBytes: number, controller: AbortController) => {
   const chunks: Uint8Array[] = [];
@@ -42,6 +46,9 @@ const readCapped = async (response: Response, maxBytes: number, controller: Abor
   return new Uint8Array(Buffer.concat(chunks));
 };
 
+const tried = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new NoAnswer({ cause }) });
+
 export class Http extends Context.Service<
   Http,
   {
@@ -53,9 +60,9 @@ export class Http extends Context.Service<
       Effect.acquireUseRelease(
         Effect.sync(() => new AbortController()),
         (controller) =>
-          Effect.tryPromise({
-            try: async () => {
-              const response = await fetch(request.url, {
+          Effect.gen(function* () {
+            const response = yield* tried(() =>
+              fetch(request.url, {
                 method: request.method,
                 headers: {
                   ...request.headers,
@@ -64,14 +71,19 @@ export class Http extends Context.Service<
                 ...(request.body === undefined ? {} : { body: request.body }),
                 redirect: "manual",
                 signal: controller.signal,
-              });
-              return {
-                status: response.status,
-                headers: Object.fromEntries(response.headers),
-                body: await readCapped(response, maxBytes, controller),
-              };
-            },
-            catch: (cause) => new NoAnswer({ cause }),
+              }),
+            ).pipe(
+              Effect.timeoutOrElse({
+                duration: LONGEST_WAIT,
+                orElse: () =>
+                  Effect.fail(new NoAnswer({ cause: new Error(`No answer in ${LONGEST_WAIT}`) })),
+              }),
+            );
+            return {
+              status: response.status,
+              headers: Object.fromEntries(response.headers),
+              body: yield* tried(() => readCapped(response, maxBytes, controller)),
+            };
           }),
         (controller) => Effect.sync(() => controller.abort()),
       ),

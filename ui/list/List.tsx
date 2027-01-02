@@ -20,7 +20,14 @@ import {
   WindowActions,
   WindowDock,
 } from "@matter/ui";
-import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  startTransition,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { askingOf, groupsOf, type Kept, matching, sprintOfGroup } from "../../src/inbox.ts";
 import { type Activity, type Issue, keyIn } from "../../src/model.ts";
 import { commands, issuesService } from "../../src/service.ts";
@@ -33,6 +40,35 @@ import "./list.css";
 
 /** How many rows a folded group shows at a time once opened. */
 export const FOLD_PAGE = 25;
+
+/** The search field. What is typed is its own, so a letter shows at once and
+ * the rows are drawn after it; Enter is told what is typed, not what is drawn. */
+function Search({
+  from,
+  onValue,
+  onEnter,
+  ...rest
+}: Omit<ComponentProps<typeof SearchField>, "value" | "onKeyDown"> & {
+  /** What was typed already: a phone turned wide draws the field anew. */
+  from: string;
+  /** Whether it opened an issue. */
+  onEnter: (typed: string) => boolean;
+}) {
+  const [typed, setTyped] = useState(from);
+  return (
+    <SearchField
+      {...rest}
+      value={typed}
+      onValue={(value) => {
+        setTyped(value);
+        startTransition(() => onValue(value));
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && onEnter(typed.trim())) event.preventDefault();
+      }}
+    />
+  );
+}
 
 /** A group under its heading. */
 function Section({
@@ -137,6 +173,7 @@ export function List({
   const kept = useLive(issuesService.kept) as Kept;
   const connection = useLive(issuesService.connection);
   const loaded = useLive(issuesService.loaded);
+  const cut = useLive(issuesService.cut);
   const failure = useLive(issuesService.failure);
   const refresh = useCall(issuesService.refresh);
   const siteMenu = useActionMenu();
@@ -167,7 +204,10 @@ export function List({
   const set =
     pickedIssues.length < 2
       ? null
-      : { label: `${pickedIssues.length} issues`, groups: () => setMenu(pickedIssues, me, acts) };
+      : {
+          label: `${pickedIssues.length} issues`,
+          groups: () => setMenu(pickedIssues, me, setActs),
+        };
   // A set's act lets the picked issues go as it begins.
   const setActs: Acts = Object.fromEntries(
     Object.entries(acts).map(([name, act]) => [
@@ -234,6 +274,7 @@ export function List({
   const newKeys = useCommandKeys(commands.newIssue);
   const searchKeys = useCommandKeys(commands.search);
 
+  const isCut = searching !== "" ? cut.yours || cut.watching : watching ? cut.watching : cut.yours;
   const empty =
     groups.needsYou.length +
       groups.inProgress.length +
@@ -243,12 +284,16 @@ export function List({
       groups.doneRecently.length ===
     0;
 
-  const openFirst = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Enter") return;
-    const first = typedKey ?? found[0]?.key;
-    if (first === undefined) return;
-    event.preventDefault();
-    open(first);
+  const searches = {
+    label: "Search issues",
+    maxLength: 200,
+    from: query,
+    onValue: setQuery,
+    onEnter: (typed: string) => {
+      const first = keyIn(typed) ?? (typed === "" ? null : matching(issues, typed)[0]?.key);
+      if (first) open(first);
+      return Boolean(first);
+    },
   };
   const siteActs = {
     browse: () => openSite(`https://${site}`),
@@ -288,29 +333,19 @@ export function List({
         label="Issues"
         lead={{ label: "New issue", icon: "add", onSelect: () => setMaking(true) }}
       >
-        <SearchField
-          label="Search issues"
-          maxLength={200}
-          value={query}
-          onValue={setQuery}
-          onKeyDown={openFirst}
-        />
+        <Search {...searches} />
       </WindowDock>
       {making && <NewIssueSheet close={() => setMaking(false)} opened={open} />}
     </>
   ) : (
     <>
       <header className="jira-sidebar-head">
-        <SearchField
+        <Search
+          {...searches}
           ref={search}
           variant="quiet"
           className="jira-search"
-          label="Search issues"
           placeholder="Search"
-          maxLength={200}
-          value={query}
-          onValue={setQuery}
-          onKeyDown={openFirst}
           aria-keyshortcuts={searchKeys?.keys}
         />
         <Tooltip label={watching ? "Your issues" : "Watching"}>
@@ -360,7 +395,11 @@ export function List({
           found.length === 0 ? (
             <Nothing hand={hand}>
               {typedKey === null ? (
-                "No issue of yours has those words."
+                isCut ? (
+                  "None of those changed last has those words."
+                ) : (
+                  "No issue of yours has those words."
+                )
               ) : hand ? (
                 <Button onClick={() => open(typedKey)}>Open {typedKey}</Button>
               ) : (
@@ -420,6 +459,9 @@ export function List({
               />
             </div>
           </>
+        )}
+        {loaded && isCut && typedKey === null && (searching === "" || found.length > 0) && (
+          <p className="jira-cut">Only those changed last. Jira has more.</p>
         )}
       </section>
       {/* What changed, and what Jira refused, take their own room at the

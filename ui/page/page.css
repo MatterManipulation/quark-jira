@@ -117,8 +117,9 @@
   display: inline-block;
 }
 
+/* From 0, so the comment box growing under it measures nothing in it. */
 .jira-page-body {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   padding: 16px 24px 0;
@@ -149,6 +150,9 @@
 .jira-description:is(:hover, :focus-within) .jira-description-edit-press {
   opacity: 1;
 }
+.jira-description-edit-press:disabled {
+  visibility: hidden;
+}
 .jira-description-add {
   appearance: none;
   align-self: flex-start;
@@ -165,6 +169,11 @@
 .jira-description-add:hover {
   background: var(--matter-hover);
   color: var(--matter-text);
+}
+.jira-description-add:disabled {
+  background: transparent;
+  color: var(--matter-text-faint);
+  cursor: default;
 }
 .jira-description-add:focus-visible {
   outline: none;

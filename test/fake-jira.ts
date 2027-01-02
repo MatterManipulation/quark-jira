@@ -73,6 +73,8 @@ export interface FakeIssue {
   labels?: string[];
   /** Jira refuses every move of it, in these words. */
   refuseMoves?: string;
+  /** Reading several at once fails for it, in these words. */
+  failsInBulk?: string;
 }
 
 const iso = (at: number) => new Date(at).toISOString().replace("Z", "+0000");
@@ -112,6 +114,12 @@ export const json = (status: number, value: unknown): HttpAnswer => ({
 const none = (status: number): HttpAnswer => ({ status, headers: {}, body: new Uint8Array() });
 const refused = (status: number, words: string) =>
   json(status, { errorMessages: [words], errors: {} });
+/** Too many requests in a second, and the seconds to wait. */
+export const limited = (seconds: number): HttpAnswer => ({
+  status: 429,
+  headers: { "retry-after": String(seconds), "ratelimit-reason": "jira-burst-based" },
+  body: new Uint8Array(),
+});
 
 /** A tiny PNG, which the site serves as every image attachment. */
 export const PNG = Uint8Array.from(
@@ -276,16 +284,18 @@ export class FakeJira {
       return this.issues
         .filter((issue) => issue.parent === parent[1])
         .toSorted((a, b) => (a.rank < b.rank ? -1 : 1));
-    if (jql.startsWith("(assignee = currentUser()")) {
+    const yours = jql.startsWith("assignee = currentUser()");
+    if (yours || jql.startsWith("(watcher = currentUser()")) {
       const day = 24 * 60 * 60 * 1000;
       const done = (issue: FakeIssue) => STATUSES[issue.status]?.key === "done";
       return this.issues
-        .filter(
-          (issue) =>
-            (issue.assignee === ME.accountId &&
-              (!done(issue) || this.now() - issue.statusChanged < day)) ||
-            ((issue.watchers.includes(ME.accountId) || issue.reporter === ME.accountId) &&
-              !done(issue)),
+        .filter((issue) =>
+          yours
+            ? issue.assignee === ME.accountId &&
+              (!done(issue) || this.now() - issue.statusChanged < day)
+            : issue.assignee !== ME.accountId &&
+              (issue.watchers.includes(ME.accountId) || issue.reporter === ME.accountId) &&
+              !done(issue),
         )
         .toSorted((a, b) => b.updated - a.updated);
     }
@@ -321,7 +331,7 @@ export class FakeJira {
     if (request.headers.authorization !== expected) return none(401);
     const failing = this.failNext.shift();
     if (failing !== undefined)
-      return failing === 429 ? none(429) : refused(failing, "Jira is down for maintenance.");
+      return failing === 429 ? limited(1) : refused(failing, "Jira is down for maintenance.");
     const route = path.slice("/rest/api/3".length);
     const issueRoute = /^\/issue\/([A-Z0-9_]+-\d+)(\/[a-z]+)?$/.exec(route);
     if (request.method === "GET" && route === "/myself")
@@ -382,6 +392,28 @@ export class FakeJira {
         ...(next === undefined ? {} : { nextPageToken: next }),
       });
     }
+    if (request.method === "POST" && route === "/issue/bulkfetch") {
+      const keys: readonly string[] = body.issueIdsOrKeys ?? [];
+      if (keys.length === 0 || keys.length > 100 || !Array.isArray(body.expand ?? []))
+        return refused(400, "The request isn't valid.");
+      // By id, whatever the order asked; one that isn't there, or that the
+      // person may not see, is left out of both lists.
+      const id = (issue: FakeIssue) => Number(issue.key.split("-")[1]);
+      const found = this.issues
+        .filter((issue) => keys.includes(issue.key))
+        .toSorted((a, b) => id(a) - id(b));
+      return json(200, {
+        expand: "schema,names",
+        issues: found
+          .filter((issue) => issue.failsInBulk === undefined)
+          .map((issue) => this.bean(issue, body.fields ?? ["*navigable"], body.expand ?? [])),
+        issueErrors: found
+          .filter((issue) => issue.failsInBulk !== undefined)
+          .map((issue) => ({ id: String(id(issue)), errorMessage: issue.failsInBulk })),
+      });
+    }
+    if (request.method === "POST" && route === "/search/approximate-count")
+      return json(200, { count: this.search(String(body.jql)).length });
     if (request.method === "GET" && route.startsWith("/project/search"))
       return json(200, {
         values: [

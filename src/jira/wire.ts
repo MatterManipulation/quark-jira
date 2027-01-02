@@ -219,7 +219,7 @@ export interface Comment {
 
 const CommentWire = Schema.Struct({
   id: Schema.String,
-  author: Schema.optional(UserWire),
+  author: Schema.optional(Schema.NullOr(UserWire)),
   created: Schema.String,
   body: Schema.optional(Schema.Unknown),
 });
@@ -232,7 +232,7 @@ export const commentOf = (raw: unknown): Comment | null => {
     : {
         id: wire.id,
         author:
-          wire.author === undefined
+          wire.author == null
             ? null
             : { accountId: wire.author.accountId, name: wire.author.displayName },
         created: timeOf(wire.created),
@@ -241,7 +241,7 @@ export const commentOf = (raw: unknown): Comment | null => {
 };
 
 const HistoryWire = Schema.Struct({
-  author: Schema.optional(UserWire),
+  author: Schema.optional(Schema.NullOr(UserWire)),
   created: Schema.String,
   items: Schema.Array(
     Schema.Struct({ field: Schema.String, to: Schema.optional(Schema.NullOr(Schema.String)) }),
@@ -253,6 +253,7 @@ const ActivityWire = Schema.Struct({
     comment: Schema.optional(Schema.Struct({ comments: Schema.Array(Schema.Unknown) })),
     reporter: Schema.optional(Schema.NullOr(UserWire)),
     created: Schema.String,
+    updated: Schema.String,
   }),
   changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(HistoryWire) })),
 });
@@ -261,23 +262,26 @@ const activityWire = decode(ActivityWire);
 /** What on an issue may ask for `me`, from its comments and history
  * (`fields=comment&expand=changelog`): each comment by someone else, each
  * assignment to `me` by someone else, and its making when it was made
- * assigned to `me` by someone else. Newest first. */
+ * assigned to `me` by someone else. Newest first, with the issue's `updated`
+ * as of this read. */
 export const activityOf = (
   raw: unknown,
   me: string,
-): { key: string; activity: Activity[] } | null => {
+): { key: string; updated: number; activity: Activity[] } | null => {
   const wire = activityWire(raw);
   if (wire === null) return null;
   const found: Activity[] = [];
   for (const each of wire.fields.comment?.comments ?? []) {
     const comment = commentOf(each);
     if (comment === null || comment.author === null || comment.author.accountId === me) continue;
-    const words = comment.body === null ? "" : plainText(comment.body).trim();
+    const words = comment.body === null ? [] : [...plainText(comment.body).trim()];
     found.push({
       kind: comment.body !== null && mentions(comment.body, me) ? "mentioned" : "commented",
       at: comment.created,
       by: comment.author.name,
-      ...(words === "" ? {} : { words: [...words].slice(0, WORDS).join("") }),
+      ...(words.length === 0
+        ? {}
+        : { words: `${words.slice(0, WORDS).join("")}${words.length > WORDS ? "…" : ""}` }),
     });
   }
   let assignedInHistory = false;
@@ -285,13 +289,17 @@ export const activityOf = (
     if (!history.items.some((item) => item.field === "assignee" && item.to === me)) continue;
     assignedInHistory = true;
     const by = history.author;
-    if (by !== undefined && by.accountId !== me)
+    if (by != null && by.accountId !== me)
       found.push({ kind: "assigned", at: timeOf(history.created), by: by.displayName });
   }
   const reporter = wire.fields.reporter;
   if (!assignedInHistory && reporter != null && reporter.accountId !== me)
     found.push({ kind: "assigned", at: timeOf(wire.fields.created), by: reporter.displayName });
-  return { key: wire.key, activity: found.toSorted((a, b) => b.at - a.at) };
+  return {
+    key: wire.key,
+    updated: timeOf(wire.fields.updated),
+    activity: found.toSorted((a, b) => b.at - a.at),
+  };
 };
 
 /** Jira's words for a refusal: its error messages and each field's. */

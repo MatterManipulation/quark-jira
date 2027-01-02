@@ -16,6 +16,8 @@ import {
   NoIssueTypes,
   NoProjects,
   NoSuchIssue,
+  NoSuchIssueType,
+  NoSuchProject,
   NotConnected,
   NothingToUndo,
   SiteNotFound,
@@ -24,6 +26,7 @@ import {
 } from "./failures.ts";
 import { FindInput, FindResult } from "./find.ts";
 import { Activity, Connection, Issue, IssueKey, Person } from "./model.ts";
+import { SeveralKeys } from "./several.ts";
 
 /** Every failure an ask of Jira can end in. */
 const asking = [
@@ -36,6 +39,9 @@ const asking = [
   JiraUnreachable,
   JiraUnreadable,
 ];
+
+/** And every failure making an issue can. */
+const creating = [...asking, NoProjects, NoIssueTypes, NoSuchProject, NoSuchIssueType];
 
 const Problem = Schema.Struct({
   message: Schema.String,
@@ -64,6 +70,8 @@ export const Markdown = Schema.String.annotate({ description: "Markdown." }).che
 );
 
 const KeyInput = { key: IssueKey };
+/** The connection a window reads on, which tells its answers from another's. */
+const On = { on: Schema.optionalKey(Schema.String) };
 /** The issues a window's act takes: one row, or several picked. */
 const Keys = Schema.Array(IssueKey).check(Schema.isMinLength(1), Schema.isMaxLength(100));
 
@@ -147,6 +155,9 @@ const Until = Schema.String.annotate({
 
 const Answer = Schema.String;
 
+/** How long a change to several issues may take, one after another. */
+const SEVERAL_TIMEOUT = "5 minutes";
+
 const assignTo = Schema.Literals(["me", "nobody"]).annotate({
   description: "me, or nobody to unassign it.",
 });
@@ -166,6 +177,9 @@ export const issuesService = defineService("issues", {
   kept: KeptState,
   /** Whether the list has been read since the site was connected. */
   loaded: Schema.Boolean,
+  /** Whether Jira has more issues of yours, or that you watch, than the list
+   * holds: it holds those changed last. */
+  cut: Schema.Struct({ yours: Schema.Boolean, watching: Schema.Boolean }),
   /** Why the list couldn't be read the last time, until it can. */
   failure: Schema.NullOr(Problem),
   change: ChangeLine,
@@ -186,11 +200,16 @@ export const issuesService = defineService("issues", {
   snooze: { input: { keys: Keys, until: Schema.Finite } },
   wake: { input: { keys: Keys } },
   upNext: { input: { keys: Keys, on: Schema.Boolean } },
-  undo: { input: { id: Schema.Finite }, errors: [NothingToUndo] },
+  undo: {
+    input: { id: Schema.Finite },
+    errors: [NothingToUndo],
+    // It waits for the change to land, then sends as many back.
+    timeout: "5 minutes",
+  },
   dismiss: {},
-  read: { input: KeyInput, output: IssuePage, errors: asking },
+  read: { input: { ...KeyInput, ...On }, output: IssuePage, errors: asking },
   comments: {
-    input: { key: IssueKey, shown: Schema.optionalKey(Schema.Finite) },
+    input: { ...KeyInput, ...On, shown: Schema.optionalKey(Schema.Finite) },
     output: CommentsPage,
     errors: asking,
   },
@@ -215,7 +234,7 @@ export const issuesService = defineService("issues", {
       type: Schema.optionalKey(Schema.String),
     },
     output: Schema.Struct({ key: Schema.String }),
-    errors: [...asking, NoProjects, NoIssueTypes],
+    errors: creating,
   },
   sendComment: {
     /** `breaks`: its single new lines are line breaks, as typed on a phone. */
@@ -235,7 +254,8 @@ export const issuesService = defineService("issues", {
     permission: "read",
     tool: {
       title: "Find Jira issues",
-      description: "Finds issues: yours, or by words or JQL. A page of 25 with `next`.",
+      description:
+        "Finds issues: yours, or by words or JQL. `total` says how many there are, `group` where the person's list has one, `asks` what it asks of them (UTC). `next` gives the page after.",
       read: true,
       outside: true,
       card: views.found,
@@ -272,7 +292,7 @@ export const issuesService = defineService("issues", {
       description: Schema.optionalKey(Markdown),
     },
     output: Answer,
-    errors: [...asking, NoProjects, NoIssueTypes],
+    errors: creating,
     permission: "change",
     tool: {
       title: "Create a Jira issue",
@@ -295,30 +315,32 @@ export const issuesService = defineService("issues", {
   },
   moveIssue: {
     input: {
-      key: IssueKey,
+      keys: SeveralKeys,
       to: Schema.String.annotate({
-        description: "The status to move it to, or the move's name, as read_issue lists them.",
+        description: "The status to move them to, or the move's name, as read_issue lists them.",
       }),
     },
     output: Answer,
     errors: [...asking, MoveNotAllowed],
     permission: "change",
+    timeout: SEVERAL_TIMEOUT,
     tool: {
-      title: "Move a Jira issue",
+      title: "Move Jira issues",
       description:
-        "Moves an issue to another status its workflow allows from where it is. A move it doesn't allow fails with the ones it does.",
+        "Moves issues to another status their workflow allows from where each is. One it doesn't allow is said, with the moves it does; the rest are moved.",
       outside: true,
       describes: true,
     },
   },
   assignIssue: {
-    input: { key: IssueKey, to: assignTo },
+    input: { keys: SeveralKeys, to: assignTo },
     output: Answer,
     errors: asking,
     permission: "change",
+    timeout: SEVERAL_TIMEOUT,
     tool: {
-      title: "Assign a Jira issue",
-      description: "Assigns an issue to the person, or unassigns it.",
+      title: "Assign Jira issues",
+      description: "Assigns issues to the person, or unassigns them.",
       outside: true,
       describes: true,
     },
@@ -345,41 +367,41 @@ export const issuesService = defineService("issues", {
     },
   },
   snoozeIssue: {
-    input: { key: IssueKey, until: Until },
+    input: { keys: SeveralKeys, until: Until },
     output: Answer,
     errors: [NoSuchIssue],
     permission: "change",
     tool: {
-      title: "Snooze a Jira issue",
+      title: "Snooze Jira issues",
       description:
-        "Puts one of the person's issues out of their list until a time, in this quark only; something that asks for them wakes it sooner.",
+        "Puts the person's issues out of their list until a time, in this quark only; something that asks for them wakes one sooner.",
       describes: true,
     },
   },
   wakeIssue: {
-    input: KeyInput,
+    input: { keys: SeveralKeys },
     output: Answer,
     permission: "change",
     tool: {
-      title: "Wake a Jira issue",
-      description: "Brings a snoozed issue back into the person's list now.",
+      title: "Wake Jira issues",
+      description: "Brings snoozed issues back into the person's list now.",
       describes: true,
     },
   },
   setUpNext: {
     input: {
-      key: IssueKey,
+      keys: SeveralKeys,
       on: Schema.Boolean.annotate({
-        description: "true puts it in Up next, false back in Backlog.",
+        description: "true puts them in Up next, false back in Backlog.",
       }),
     },
     output: Answer,
     errors: [NoSuchIssue],
     permission: "change",
     tool: {
-      title: "Put a Jira issue up next",
+      title: "Put Jira issues up next",
       description:
-        "Puts a To do issue of the person's in Up next, or back in Backlog, in this quark only; an active sprint's issues are up next already.",
+        "Puts To do issues of the person's in Up next, or back in Backlog, in this quark only; an active sprint's issues are up next already.",
       describes: true,
     },
   },

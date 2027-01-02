@@ -35,6 +35,25 @@ export interface Groups {
   readonly watching: readonly Issue[];
 }
 
+/** Each group by the name the window gives it. */
+export const GROUP_NAMES: Readonly<Record<keyof Groups, string>> = {
+  needsYou: "Needs you",
+  inProgress: "In progress",
+  upNext: "Up next",
+  backlog: "Backlog",
+  snoozed: "Snoozed",
+  doneRecently: "Done recently",
+  watching: "Watching",
+};
+
+/** The name of the group each issue is in, by its key. */
+export const groupNames = (groups: Groups): ReadonlyMap<string, string> =>
+  new Map(
+    (Object.keys(GROUP_NAMES) as (keyof Groups)[]).flatMap((group) =>
+      groups[group].map((issue): [string, string] => [issue.key, GROUP_NAMES[group]]),
+    ),
+  );
+
 /** The sprint's name Up next's head shows: the active sprint its issues are in. */
 export const sprintOfGroup = (issues: readonly Issue[]): string | null =>
   issues.find((issue) => issue.sprint?.active)?.sprint?.name ?? null;
@@ -45,6 +64,9 @@ export const sprintOfGroup = (issues: readonly Issue[]): string | null =>
 export const currentness = (issue: Issue, kept: Kept): "current" | "backlog" =>
   issue.sprint?.active === true || kept.pulled[issue.key] !== undefined ? "current" : "backlog";
 
+/** When the person last looked at the issue: nothing before it asks for them. */
+export const seenAt = (key: string, kept: Kept): number => kept.seen[key] ?? kept.since;
+
 /** What asks for the person on `issue` since they last looked, the newest. */
 export const askingOf = (
   issue: Issue,
@@ -52,7 +74,7 @@ export const askingOf = (
   kept: Kept,
 ): Activity | null => {
   if (issue.status.category === "done") return null;
-  const seen = kept.seen[issue.key] ?? kept.since;
+  const seen = seenAt(issue.key, kept);
   return activity?.find((each) => each.at > seen) ?? null;
 };
 
@@ -163,11 +185,11 @@ export const snoozeChoices = (now: number): readonly { label: string; until: num
 };
 
 /** What the search finds: issues whose key, title, parent or team holds
- * every word typed, in the order given. */
+ * every word typed, the last changed first, whoever's it is. */
 export const matching = (issues: readonly Issue[], query: string): readonly Issue[] => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return issues;
-  return issues.filter((issue) => {
+  const found = issues.filter((issue) => {
     const text = [
       issue.key,
       issue.title,
@@ -181,4 +203,5 @@ export const matching = (issues: readonly Issue[], query: string): readonly Issu
       .toLowerCase();
     return words.every((word) => text.includes(word));
   });
+  return found.toSorted(byUpdated);
 };

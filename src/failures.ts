@@ -75,7 +75,7 @@ export class JiraRefused extends CodedError<JiraRefused>()("JIRA_REFUSED", {
 
 export class JiraLimited extends CodedError<JiraLimited>()("JIRA_LIMITED", {
   message: "Jira asked to slow down.",
-  guidance: "Jira's quark waits and asks again on its own.",
+  guidance: "Wait a minute, then try again. The list asks again on its own.",
 }) {}
 
 export class JiraUnreachable extends CodedError<JiraUnreachable>()("JIRA_UNREACHABLE", {
@@ -113,6 +113,20 @@ export class NoIssueTypes extends CodedError<NoIssueTypes>()("NO_ISSUE_TYPES", {
   message: ({ project }) => `${project} has no issue types you can create.`,
   guidance: "Pick another project, or create the issue in Jira.",
   agentGuidance: "Ask which project to use, or pass a project with creatable issue types.",
+}) {}
+
+/** A new issue's project isn't one the person can create issues in. */
+export class NoSuchProject extends CodedError<NoSuchProject>()("NO_SUCH_PROJECT", {
+  fields: { project: Schema.String, projects: Schema.Array(Schema.String) },
+  message: ({ project }) => `There's no project ${project} you can create issues in.`,
+  guidance: ({ projects }) => `Those last worked in: ${projects.join(", ")}.`,
+}) {}
+
+/** A new issue's type isn't one its project has. */
+export class NoSuchIssueType extends CodedError<NoSuchIssueType>()("NO_SUCH_ISSUE_TYPE", {
+  fields: { project: Schema.String, type: Schema.String, types: Schema.Array(Schema.String) },
+  message: ({ project, type }) => `${project} has no issue type ${type} you can create.`,
+  guidance: ({ types }) => `It has: ${types.join(", ")}.`,
 }) {}
 
 /** Every failure a request to Jira can end in. */

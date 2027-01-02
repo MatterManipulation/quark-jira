@@ -1,7 +1,7 @@
 // An issue's comments in order, the latest fifty with the earlier a press
 // away, and a box at the foot to write one: Enter sends, Shift+Enter starts
 // a new line, Markdown in and Jira's format out.
-import { useCall, useRead } from "@matter/sdk/window";
+import { type Read, useCall } from "@matter/sdk/window";
 import {
   Button,
   ProblemNotice,
@@ -11,16 +11,26 @@ import {
   useNow,
   WindowDock,
 } from "@matter/ui";
-import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { adfOf } from "../../src/adf/adf.ts";
 import { type CommentsPage, issuesService } from "../../src/service.ts";
 import { Adf, type Drawing } from "./Adf.tsx";
 import { draftAt, keepDraft, useDraft } from "./drafts.ts";
+import { useKept } from "./kept.ts";
 
 type Shown = (typeof CommentsPage.Type)["comments"][number];
 
-function Comment({ comment, drawing, now }: { comment: Shown; drawing: Drawing; now: number }) {
+/** Drawn again as it or the time changes, not for each letter typed under it. */
+const Comment = memo(function Comment({
+  comment,
+  drawing,
+  now,
+}: {
+  comment: Shown;
+  drawing: Drawing;
+  now: number;
+}) {
   const body = adfOf(comment.body);
   return (
     <li className="jira-comment">
@@ -33,16 +43,16 @@ function Comment({ comment, drawing, now }: { comment: Shown; drawing: Drawing; 
       {body !== null && <Adf doc={body} drawing={drawing} />}
     </li>
   );
-}
+});
 
 export function Comments({
   account,
   issueKey,
   drawing,
-  updated,
+  latest,
+  said,
   foot,
   hand,
-  unread,
 }: {
   /** Whose drafts they are. */
   account: string;
@@ -52,13 +62,11 @@ export function Comments({
   foot: HTMLElement | null;
   /** The box is the bar's field. */
   hand: boolean;
-  /** When the list saw the issue change: the comments are read again. */
-  updated: number | undefined;
-  /** Hears whether the latest are still to be read. */
-  unread: (is: boolean) => void;
+  latest: Read<typeof CommentsPage.Type, Error> & { readonly again: () => void };
+  /** What the page already says went wrong, not said again here. */
+  said: string | undefined;
 }) {
   const now = useNow();
-  const latest = useRead(issuesService.comments, { key: issueKey });
   const more = useCall(issuesService.comments);
   const send = useCall(issuesService.sendComment);
   const [earlier, setEarlier] = useState<readonly Shown[]>([]);
@@ -68,16 +76,10 @@ export function Comments({
   const breaks = useInHand();
   const setDraft = (words: string) => keepDraft(at, words || undefined);
   const { again } = latest;
-  useEffect(() => {
-    if (updated !== undefined) again();
-  }, [updated, again]);
-  const waits = latest.kind !== "ready";
-  useEffect(() => unread(waits), [unread, waits]);
-  // Another issue's comments start again from its latest.
-  useEffect(() => setEarlier([]), [issueKey]);
-  const page =
-    latest.kind === "ready" ? latest.value : latest.kind === "idle" ? undefined : latest.last;
-  const shown = [...earlier, ...(page?.comments ?? [])];
+  const page = useKept(latest, `${issueKey} comments`);
+  const last = page?.comments ?? [];
+  // Earlier ones asked for while a kept copy shows can reach into the latest.
+  const shown = [...earlier.filter(({ id }) => last.every((each) => each.id !== id)), ...last];
   const before = page === undefined ? 0 : Math.max(0, page.earlier - earlier.length);
   const sendIt = async () => {
     const markdown = draft.trim();
@@ -123,7 +125,9 @@ export function Comments({
           {more.busy ? "Reading…" : `Show ${before} earlier`}
         </button>
       )}
-      {latest.kind === "failed" && <ProblemNotice problem={latest.problem} />}
+      {latest.kind === "failed" && latest.problem.message !== said && (
+        <ProblemNotice problem={latest.problem} />
+      )}
       <ProblemNotice problem={more.problem} />
       <ol ref={end} className="jira-comment-list">
         {shown.map((comment) => (

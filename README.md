@@ -38,6 +38,8 @@ The list holds the issues assigned to you. **Needs you** comes first: an issue s
 
 Then **In progress** and **Up next**, your active sprint's issues first, in the sprint's order. Pull a backlog issue up with **Up next**, and put it back with **Back to backlog**. **Backlog**, **Snoozed** and **Done recently** stay folded until you open them.
 
+The list holds up to 400 issues of yours, those changed last, and as many of those you watch. If Jira has more, the list says so at its end.
+
 ## Read and answer
 
 An issue reads as Jira draws it: headings, lists, code, tables, mentions and its pictures. Its parent, sprint and team are on its quiet line, and its parent and its children open. **More fields** keeps the rest, folded.
@@ -70,9 +72,9 @@ Up and Down (or J and K) move through the list, Enter opens the issue, C starts 
 
 When you allow it (Settings → Allowed actions: **Read your issues**, **Change your issues**):
 
-- Find your issues, or search the site with JQL.
+- Find your issues: how many there are, where each is in your list, and who asked what of you. Or search the site with JQL.
 - Read an issue whole, as you'd read its page.
-- Create, comment on, move, assign or unassign, and edit an issue, each said to you in a line before you approve it ("Move ROCK-118 to Done").
+- Create, comment on, move, assign or unassign, and edit an issue, each said to you in a line before you approve it ("Move ROCK-118 to Done"). Up to ten issues move, or are assigned, snoozed, woken or put up next, in one go, each named in that line.
 - Snooze and wake issues, put them up next, and open this window at one.
 - Hold an issue in the conversation: its card says its key and state, and, when it needs you, why. **Open beside** puts its page next to the conversation.
 
