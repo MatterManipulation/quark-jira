@@ -492,3 +492,135 @@ button.jira-quick:focus-visible {
   display: flex;
   flex-direction: column;
 }
+
+/* ━━ In the hand ━━
+   The list is the page: its search and New issue are in the bar, its filter
+   and its site in the page's "…". A row says the issue in two lines, from
+   edge to edge, and its menu is a hold. */
+.jira-sidebar[data-place="hand"] .jira-list {
+  padding: 0 0 8px;
+}
+.jira-sidebar[data-place="hand"] .jira-list ul {
+  gap: 0;
+}
+.jira-sidebar[data-place="hand"] .jira-group h2 {
+  margin: 12px var(--matter-gutter) 2px;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+.jira-sidebar[data-place="hand"] .jira-fold-head {
+  min-height: var(--matter-target);
+  padding: 0 var(--matter-gutter);
+  border-radius: 0;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+.jira-sidebar[data-place="hand"] .jira-more {
+  min-height: var(--matter-target);
+  padding: 0 var(--matter-gutter);
+  font-size: var(--matter-size-small);
+}
+/* Out of sight, laid out only as it comes near, as the desk's are. */
+.jira-line-item {
+  content-visibility: auto;
+  contain-intrinsic-height: auto
+    max(
+      var(--matter-row-tall),
+      calc(18px + 1.35 * (var(--matter-size-body) + var(--matter-size-small)))
+    );
+  overflow-clip-margin: 3px;
+}
+@supports not (overflow-clip-margin: 3px) {
+  .jira-line-item:has(:focus-visible) {
+    content-visibility: visible;
+  }
+}
+.jira-line-row {
+  appearance: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: var(--matter-row-tall);
+  padding: 8px var(--matter-gutter);
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  color: var(--matter-text-secondary);
+}
+.jira-line-row:active,
+li[data-menu] > .jira-line-row {
+  background: var(--matter-press);
+}
+.jira-line-title,
+.jira-line-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jira-line-title {
+  font-size: var(--matter-size-body);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--matter-text-strong);
+}
+.jira-line-time {
+  justify-self: end;
+  font-size: var(--matter-size-caption);
+}
+.jira-line-about {
+  font-size: var(--matter-size-small);
+  line-height: 1.35;
+}
+.jira-line-about[data-asking] {
+  color: var(--matter-text);
+}
+.jira-line-row > .jira-status {
+  justify-self: end;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+.jira-sidebar[data-place="hand"] .jira-cut {
+  padding: 6px var(--matter-gutter);
+  font-size: var(--matter-size-small);
+  color: var(--matter-text-secondary);
+}
+/* Nothing there, where the first row would be. */
+.jira-none {
+  margin: 0;
+  padding: 12px var(--matter-gutter);
+  font-size: var(--matter-size-body);
+  line-height: 1.45;
+  color: var(--matter-text-secondary);
+}
+.jira-sidebar[data-place="hand"] .jira-failure {
+  margin: 0 var(--matter-gutter) 8px;
+}
+:is(.jira-sidebar[data-place="hand"], .jira-page[data-place="hand"]) .jira-lines {
+  padding: 6px var(--matter-gutter) 0;
+}
+:is(.jira-sidebar[data-place="hand"], .jira-page[data-place="hand"]) .jira-line {
+  padding: 6px 6px 6px 14px;
+  font-size: var(--matter-size-small);
+}
+.jira-new-heading {
+  margin: 0;
+  font-size: var(--matter-size-title);
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+/* Where it goes, in the sheet that asks for it. */
+.jira-new-heading ~ div > .jira-new-place {
+  max-width: 100%;
+  min-height: var(--matter-target);
+  padding: 0;
+  font-size: var(--matter-size-small);
+}
+.jira-new-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

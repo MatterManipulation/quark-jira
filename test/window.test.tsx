@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { testClient, testWindowPort } from "@matter/testing";
-import { act, type ReactNode, Suspense } from "react";
+import { testClient, testFailure, testFrame, testWindowPort } from "@matter/testing";
+import type { WindowActions, WindowDock } from "@matter/ui";
+import { act, type ComponentProps, type ReactNode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { adfOf } from "../src/adf/adf.ts";
@@ -11,6 +12,7 @@ import type { Issue } from "../src/model.ts";
 import { type ChangeLine, issuesService } from "../src/service.ts";
 import { FoundCard } from "../ui/held/FoundCard.tsx";
 import { IssueHeld } from "../ui/held/IssueHeld.tsx";
+import ui from "../ui/index.tsx";
 import { List } from "../ui/list/List.tsx";
 import { Adf } from "../ui/page/Adf.tsx";
 import { Comments } from "../ui/page/Comments.tsx";
@@ -19,6 +21,39 @@ import { CLOUD, doc, EMAIL, FakeJira, FIELDS, ME, SITE, siteAt, TOKEN } from "./
 import EVERY_NODE from "./fixtures/every-node.json" with { type: "json" };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** Drawn on a phone's page while `hand`, until the test ends. */
+const page = { hand: false };
+// In the hand, a page's bar and what its "…" holds, as Matter's frame draws them.
+vi.mock("@matter/ui", async (importActual) => {
+  const actual = await importActual<typeof import("@matter/ui")>();
+  return {
+    ...actual,
+    WindowDock: ({ label, children, lead }: ComponentProps<typeof WindowDock>) => (
+      <section aria-label={`Bar ${label}`}>
+        {children}
+        {lead && (
+          <button type="button" onClick={lead.onSelect}>
+            {lead.label}
+          </button>
+        )}
+      </section>
+    ),
+    WindowActions: ({ more = [] }: ComponentProps<typeof WindowActions>) => (
+      <section aria-label="More">
+        {more.flat().map((each) => (
+          <button
+            key={each.label}
+            type="button"
+            onClick={each.kind === "submenu" ? undefined : each.onSelect}
+          >
+            {each.label}
+          </button>
+        ))}
+      </section>
+    ),
+  };
+});
 
 const NOW = Date.now();
 const HOUR = 60 * 60 * 1000;
@@ -66,22 +101,60 @@ const asked = {
 const mounted: (() => void)[] = [];
 afterEach(async () => {
   for (const unmount of mounted.splice(0)) await act(async () => unmount());
+  page.hand = false;
 });
 
 /** What the window asked of the quark, its reads apart: the acts. */
 const acted = (calls: readonly { service: string; member: string; input: unknown }[]) =>
-  calls.filter((call) => call.member !== "types");
+  calls.filter((call) => !["types", "read", "comments"].includes(call.member));
+
+/** What Jira answers a read of an issue: a failure, or with these over the
+ * list's own. A test changes them as it goes. */
+interface Reading {
+  fails: boolean;
+  commentsFail?: boolean;
+  title?: string;
+  description?: string;
+}
+const documentOf = (text: string) => ({
+  type: "doc",
+  version: 1,
+  content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+});
+const refuses = () => {
+  throw testFailure({ code: "JIRA_AWAY", message: "Jira didn't answer." });
+};
 
 /** Draws `element` on a port holding the list's states. */
 const draw = async (
   element: ReactNode,
   change: ChangeLine = null,
-  connectedAs = connection,
+  reading: Reading = { fails: false },
+  // Its own, so nothing another test read is kept for it.
+  connectedAs = structuredClone(connection),
   prepare: (run: ReturnType<typeof testWindowPort>) => void = () => {},
 ) => {
   // The project's types, as the site answers them; every act is done.
   const run = testWindowPort();
   run.on(issuesService.types, () => ["Bug", "Task"]);
+  run.on(issuesService.read, ({ key }) => {
+    if (reading.fails) refuses();
+    // One beyond the list is read as any of the list's.
+    const issue = (issuesNow().find((each) => each.key === key) ?? issuesNow()[0]) as Issue;
+    return {
+      issue: { ...issue, key, title: reading.title ?? issue.title },
+      url: `https://acme.atlassian.net/browse/${key}`,
+      description: reading.description === undefined ? null : documentOf(reading.description),
+      children: [],
+      more: [],
+      images: [],
+      links: [],
+    };
+  });
+  run.on(issuesService.comments, () => {
+    if (reading.commentsFail) refuses();
+    return { comments: [], earlier: 0 };
+  });
   run.set(issuesService.connection, connectedAs);
   run.set(issuesService.issues, issuesNow());
   run.set(issuesService.activity, asked);
@@ -95,14 +168,26 @@ const draw = async (
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
+  const frame = testFrame({ hand: page.hand });
   const show = (shown: ReactNode) =>
-    act(async () => root.render(run.window(<Suspense>{shown}</Suspense>).element));
+    act(async () => {
+      const { element } = run.window(<Suspense>{shown}</Suspense>, {
+        at: { view: "inbox", params: {} },
+      });
+      root.render(page.hand ? frame.wrap(element) : element);
+    });
   await show(element);
   mounted.push(() => {
     root.unmount();
     container.remove();
   });
-  return { run, container, show };
+  return {
+    run,
+    container,
+    show,
+    back: () => act(async () => void frame.back()),
+    widen: () => act(async () => frame.setCompact(false)),
+  };
 };
 
 const headings = (container: HTMLElement) =>
@@ -378,6 +463,8 @@ test("a letter typed in the comment box draws no comment again", async () => {
   const drawing = { issue: "WEB-214", images: [], openLink: () => {} };
   const { container } = await draw(
     <Comments
+      account=""
+      hand={false}
       issueKey="WEB-214"
       drawing={drawing}
       latest={{ kind: "ready", value: { comments, earlier: 0 }, again: () => {} }}
@@ -546,6 +633,509 @@ test("a description draws every node kind Jira documents, its attached picture r
   expect(opened).toEqual(["https://example.com"]);
 });
 
+const commentField = (container: HTMLElement) => {
+  const field = container.querySelector<HTMLTextAreaElement>(
+    'section[aria-label="Bar Comment"] textarea',
+  );
+  if (field === null) throw new Error("A field for a comment");
+  return field;
+};
+const write = (field: HTMLTextAreaElement, words: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      words,
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+/** The whole window in the hand, at its list; `pick` opens an issue from it. */
+const drawWindow = async (reading?: Reading) => {
+  page.hand = true;
+  if (!ui.View) throw new Error("Jira draws no window");
+  const drawn = await draw(<ui.View client={testClient()} />, null, reading);
+  const pick = (key: string) =>
+    act(async () =>
+      press(
+        [...drawn.container.querySelectorAll("button.jira-line-row")].find((row) =>
+          row.textContent?.includes(key),
+        ),
+      ),
+    );
+  return { ...drawn, pick };
+};
+
+const named = (container: HTMLElement, name: string) =>
+  [...container.querySelectorAll("button")].find((each) => each.textContent === name);
+
+test("in the hand a row says the issue, why it needs you and its state, and a press opens it", async () => {
+  page.hand = true;
+  const opened: string[] = [];
+  const watched: boolean[] = [];
+  const { container } = await draw(
+    <List
+      current={undefined}
+      watching={false}
+      open={(key) => opened.push(key)}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={(on) => watched.push(on)}
+    />,
+  );
+  const [first] = container.querySelectorAll("button.jira-line-row");
+  expect([...(first?.children ?? [])].map((each) => each.textContent)).toEqual([
+    "Payment page shows the wrong total after a coupon",
+    expect.any(String),
+    "WEB-214 · Sam Carter commented",
+    "In Review",
+  ]);
+  await act(async () => press(first));
+  expect(opened).toEqual(["WEB-214"]);
+  // The filter and the site are the page's "…", the search and New issue its bar's.
+  await act(async () => press(named(container, "Watching")));
+  expect(watched).toEqual([true]);
+  expect(container.querySelector(".jira-sidebar-head, .jira-sidebar-foot, .jira-new")).toBeNull();
+  await act(async () => press(named(container, "New issue")));
+  expect(document.querySelector('[role="dialog"] input')?.getAttribute("aria-label")).toBe("Title");
+});
+
+test("in the hand an issue is moved by its state's button and answered from the bar", async () => {
+  page.hand = true;
+  const { run, container } = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+    { _tag: "refused", line: "Couldn't move WEB-214", message: "Resolution is required." },
+  );
+  await act(async () => press(container.querySelector('[aria-label="Status: In Review"]')));
+  await act(async () =>
+    press(
+      [...document.querySelectorAll('[role="menuitem"]')].find((each) =>
+        each.textContent?.startsWith("Done"),
+      ),
+    ),
+  );
+  const field = commentField(container);
+  expect(field.placeholder).toBe("Add a comment");
+  expect(named(container, "Send")).toBeUndefined();
+  await write(field, "Fixed in the branch.");
+  await act(async () => press(named(container, "Send")));
+  expect(acted(run.calls)).toEqual([
+    { service: "issues", member: "move", input: { keys: ["WEB-214"], to: "Done" } },
+    {
+      service: "issues",
+      member: "sendComment",
+      input: { key: "WEB-214", markdown: "Fixed in the branch.", breaks: true },
+    },
+  ]);
+  // The list is another page: what Jira refused shows here too.
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't move WEB-214");
+  // What its row offers by a hold, and its description.
+  expect(named(container, "Add a description")).toBeTruthy();
+  expect(named(container, "Unassign")).toBeTruthy();
+});
+
+test("in the hand an issue that couldn't be read says why, and its bar tries again", async () => {
+  page.hand = true;
+  const reading = { fails: true };
+  const { container } = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+    null,
+    reading,
+  );
+  expect(container.textContent).toContain("Jira didn't answer.");
+  reading.fails = false;
+  await act(async () => press(named(container, "Try again")));
+  expect(container.querySelector("h1")?.textContent).toBe(
+    "Payment page shows the wrong total after a coupon",
+  );
+});
+
+test("a comment typed on one issue is there again after another was opened, until it is sent", async () => {
+  const { container, back, pick } = await drawWindow();
+  await pick("WEB-214");
+  await write(commentField(container), "Is it the rounding?");
+  await back();
+  await pick("WEB-221");
+  expect(commentField(container).value).toBe("");
+  await back();
+  await pick("WEB-214");
+  expect(commentField(container).value).toBe("Is it the rounding?");
+  await act(async () => press(named(container, "Send")));
+  await back();
+  await pick("WEB-221");
+  await back();
+  await pick("WEB-214");
+  expect(commentField(container).value).toBe("");
+});
+
+test("while a description is being written, nothing offers to start it again", async () => {
+  const { container, pick } = await drawWindow();
+  await pick("WEB-214");
+  await act(async () => press(named(container, "Add a description")));
+  const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]');
+  if (field === null) throw new Error("A field for the description");
+  await write(field, "Coupons round twice.");
+  expect(named(container, "Add a description")).toBeUndefined();
+  expect(field.value).toBe("Coupons round twice.");
+  await act(async () => press(named(container, "Cancel")));
+  expect(named(container, "Add a description")).toBeTruthy();
+});
+
+test("only an issue that was read counts as looked at once it is left", async () => {
+  const reading = { fails: true };
+  const { run, container, back, pick } = await drawWindow(reading);
+  await pick("WEB-214");
+  expect(container.textContent).toContain("Jira didn't answer.");
+  await back();
+  expect(run.callsOf(issuesService.look)).toEqual([]);
+  await pick("WEB-214");
+  reading.fails = false;
+  await act(async () => press(named(container, "Try again")));
+  expect(run.callsOf(issuesService.look)).toEqual([]);
+  await back();
+  expect(run.callsOf(issuesService.look)).toEqual([{ key: "WEB-214" }]);
+});
+
+test("an issue behind the list is read again only once it is back in sight", async () => {
+  const { run, back, pick } = await drawWindow();
+  const reads = () =>
+    run.callsOf(issuesService.read).length + run.callsOf(issuesService.comments).length;
+  await pick("WEB-214");
+  await back();
+  const before = reads();
+  await act(async () =>
+    run.set(
+      issuesService.issues,
+      issuesNow().map((each) =>
+        each.key === "WEB-214" ? { ...each, updated: each.updated + HOUR } : each,
+      ),
+    ),
+  );
+  expect(reads()).toBe(before);
+  await pick("WEB-214");
+  expect(reads()).toBe(before + 2);
+});
+
+test("a description being written is there again after another issue was opened, until Save or Cancel", async () => {
+  const { run, container, back, pick } = await drawWindow();
+  const editor = () =>
+    container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]');
+  const write214 = async (words: string) => {
+    await act(async () => press(named(container, "Add a description")));
+    await write(editor() as HTMLTextAreaElement, words);
+  };
+  const awayAndBack = async () => {
+    await back();
+    await pick("WEB-221");
+    expect(editor()).toBeNull();
+    await back();
+    await pick("WEB-214");
+  };
+  await pick("WEB-214");
+  await write214("Coupons round twice.");
+  await awayAndBack();
+  expect(editor()?.value).toBe("Coupons round twice.");
+  // Coming back to it raises no keyboard.
+  expect(document.activeElement).not.toBe(editor());
+  await act(async () => press(named(container, "Cancel")));
+  await awayAndBack();
+  expect(editor()).toBeNull();
+  await write214("Once a line.");
+  await awayAndBack();
+  await act(async () => press(named(container, "Save")));
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Once a line.", over: "" },
+  ]);
+  await awayAndBack();
+  expect(editor()).toBeNull();
+});
+
+const editor = (container: HTMLElement) => {
+  const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]');
+  if (field === null) throw new Error("A field for the description");
+  return field;
+};
+const titleField = (container: HTMLElement) =>
+  container.querySelector<HTMLInputElement>('input[aria-label="Title"]');
+const heading = (container: HTMLElement) => container.querySelector("h1")?.textContent;
+/** Presses the title and writes `words` in its field. */
+const writeTitle = async (container: HTMLElement, words: string) => {
+  await act(async () => press(container.querySelector("h1 button")));
+  await act(async () => {
+    const field = titleField(container);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, words);
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const strike = (field: HTMLElement | null, key: string) =>
+  act(async () => {
+    field?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+/** WEB-214 changed in Jira, as the list sees it. */
+const movedOn = () =>
+  issuesNow().map((each) =>
+    each.key === "WEB-214" ? { ...each, updated: each.updated + HOUR } : each,
+  );
+
+test("what one account was writing isn't there for another on the same site", async () => {
+  const { run, container, pick } = await drawWindow();
+  await pick("WEB-214");
+  await write(commentField(container), "Is it the rounding?");
+  const other = { ...connection.connected, me: { accountId: "sam", name: "Sam" } };
+  await act(async () => run.set(issuesService.connection, { ...connection, connected: other }));
+  expect(commentField(container).value).toBe("");
+  await act(async () => run.set(issuesService.connection, connection));
+  expect(commentField(container).value).toBe("Is it the rounding?");
+  await write(commentField(container), "");
+});
+
+const CHANGED = "The description changed in Jira since you began.";
+/** Jira's side of a save: refused where the person began from other words than `reading`'s. */
+const keepsNewer =
+  (reading: Reading) =>
+  ({ over }: { over?: string }) => {
+    if (over !== undefined && over !== reading.description)
+      throw testFailure({ code: "DESCRIPTION_CHANGED", message: CHANGED });
+  };
+test("in the hand Save goes with what the person began from; Jira's changed, it says so and the next Save replaces it", async () => {
+  const reading: Reading = { fails: false, description: "Before." };
+  const { run, container, pick } = await drawWindow(reading);
+  run.on(issuesService.setDescription, keepsNewer(reading));
+  await pick("WEB-214");
+  await act(async () => press(named(container, "Edit description")));
+  await write(editor(container), "Mine.");
+  reading.description = "Theirs.";
+  await act(async () => press(named(container, "Save")));
+  expect(editor(container).value).toBe("Mine.");
+  expect(container.textContent).toContain(CHANGED);
+  await act(async () => press(named(container, "Save")));
+  expect(container.querySelector('textarea[aria-label="Description"]')).toBeNull();
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Mine.", over: "Before." },
+    { key: "WEB-214", markdown: "Mine." },
+  ]);
+});
+
+test("at the desk a description draft come back to says Jira's changed before Save replaces it", async () => {
+  const reading: Reading = { fails: false, description: "Before." };
+  const page = (key: string) => (
+    <IssuePage issueKey={key} open={() => {}} client={testClient()} head />
+  );
+  const { run, container, show } = await draw(page("WEB-214"), null, reading);
+  run.on(issuesService.setDescription, keepsNewer(reading));
+  await act(async () => press(container.querySelector('[aria-label="Edit description"]')));
+  await write(editor(container), "Mine.");
+  await show(page("WEB-221"));
+  reading.description = "Theirs.";
+  await show(page("WEB-214"));
+  expect(editor(container).value).toBe("Mine.");
+  await act(async () => press(named(container, "Save")));
+  expect(editor(container).value).toBe("Mine.");
+  expect(container.textContent).toContain(CHANGED);
+  await act(async () => press(named(container, "Save")));
+  expect(container.querySelector('textarea[aria-label="Description"]')).toBeNull();
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Mine.", over: "Before." },
+    { key: "WEB-214", markdown: "Mine." },
+  ]);
+});
+
+test("the yes to replace a changed description goes with its warning: coming back to the draft, Save asks again", async () => {
+  const reading: Reading = { fails: false, description: "Before." };
+  const { run, container, back, pick } = await drawWindow(reading);
+  run.on(issuesService.setDescription, keepsNewer(reading));
+  await pick("WEB-214");
+  await act(async () => press(named(container, "Edit description")));
+  await write(editor(container), "Mine.");
+  reading.description = "Theirs.";
+  await act(async () => press(named(container, "Save")));
+  expect(container.textContent).toContain(CHANGED);
+  await back();
+  await pick("WEB-221");
+  await back();
+  await pick("WEB-214");
+  expect(editor(container).value).toBe("Mine.");
+  expect(container.textContent).not.toContain(CHANGED);
+  await act(async () => press(named(container, "Save")));
+  expect(container.textContent).toContain(CHANGED);
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Mine.", over: "Before." },
+    { key: "WEB-214", markdown: "Mine.", over: "Before." },
+  ]);
+  await act(async () => press(named(container, "Cancel")));
+});
+
+test("an issue opened large from a conversation on a phone keeps the person's words as its window does", async () => {
+  page.hand = true;
+  const reading: Reading = { fails: false, description: "Before." };
+  const { run, container } = await draw(
+    <IssueHeld id="WEB-214" place="pane" framed open={() => {}} client={testClient()} />,
+    null,
+    reading,
+  );
+  run.on(issuesService.setDescription, keepsNewer(reading));
+  await act(async () => press(container.querySelector('[aria-label="Edit description"]')));
+  await write(editor(container), "Mine.");
+  reading.description = "Theirs.";
+  await act(async () => press(named(container, "Save")));
+  expect(container.textContent).toContain(CHANGED);
+  await act(async () => press(named(container, "Cancel")));
+  const field = container.querySelector<HTMLTextAreaElement>("textarea.jira-composer-field");
+  // Its Enter is a new line there: Send, once there is something to send, sends it.
+  expect(named(container, "Send")).toBeUndefined();
+  await write(field as HTMLTextAreaElement, "One\ntwo");
+  await strike(field, "Enter");
+  expect(run.callsOf(issuesService.sendComment)).toEqual([]);
+  await act(async () => press(named(container, "Send")));
+  expect(run.callsOf(issuesService.sendComment)).toEqual([
+    { key: "WEB-214", markdown: "One\ntwo", breaks: true },
+  ]);
+});
+
+test("a description being saved takes no more writing, and nothing puts it away meanwhile", async () => {
+  const { run, container } = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+  );
+  let answer = () => {};
+  run.on(
+    issuesService.setDescription,
+    () =>
+      new Promise<void>((done) => {
+        answer = done;
+      }),
+  );
+  await act(async () => press(named(container, "Add a description")));
+  await write(editor(container), "Coupons round twice.");
+  await act(async () => press(named(container, "Save")));
+  expect(editor(container).readOnly).toBe(true);
+  await act(async () => press(named(container, "Cancel")));
+  await strike(editor(container), "Escape");
+  expect(editor(container).value).toBe("Coupons round twice.");
+  await act(async () => answer());
+  expect(container.querySelector('textarea[aria-label="Description"]')).toBeNull();
+  expect(run.callsOf(issuesService.setDescription)).toEqual([
+    { key: "WEB-214", markdown: "Coupons round twice.", over: "" },
+  ]);
+});
+
+test("an issue beyond the list shows what was just saved: its description and its title", async () => {
+  const reading: Reading = { fails: false, title: "Tax", description: "Before." };
+  const { run, container } = await draw(
+    <IssuePage issueKey="OPS-7" open={() => {}} client={testClient()} head />,
+    null,
+    reading,
+  );
+  run.on(issuesService.setDescription, ({ markdown }) => {
+    reading.description = markdown;
+  });
+  run.on(issuesService.retitle, ({ title }) => {
+    reading.title = title;
+  });
+  await act(async () => press(container.querySelector('[aria-label="Edit description"]')));
+  await write(editor(container), "After.");
+  await act(async () => press(named(container, "Save")));
+  expect(container.querySelector(".jira-description")?.textContent).toBe("After.");
+  await writeTitle(container, "Tax rate");
+  await strike(titleField(container), "Enter");
+  expect(heading(container)).toBe("Tax rate");
+});
+
+test("a title Jira didn't take stays written, saying why, until it does", async () => {
+  const { run, container } = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+  );
+  run.on(issuesService.retitle, refuses);
+  await writeTitle(container, "Coupon total");
+  // At the desk leaving the field saves.
+  await act(async () => titleField(container)?.blur());
+  expect(titleField(container)?.value).toBe("Coupon total");
+  expect(container.textContent).toContain("Jira didn't answer.");
+  run.on(issuesService.retitle, () => undefined);
+  await strike(titleField(container), "Enter");
+  expect(titleField(container)).toBeNull();
+  expect(run.callsOf(issuesService.retitle)).toEqual([
+    { key: "WEB-214", title: "Coupon total" },
+    { key: "WEB-214", title: "Coupon total" },
+  ]);
+});
+
+test("in the hand a title being written has Cancel, which puts it back, and Save; the desk has neither", async () => {
+  const { run, container, pick } = await drawWindow();
+  await pick("WEB-214");
+  const before = heading(container);
+  expect(named(container, "Save")).toBeUndefined();
+  await writeTitle(container, "Coupon total");
+  await act(async () => press(named(container, "Cancel")));
+  expect(heading(container)).toBe(before);
+  expect(run.callsOf(issuesService.retitle)).toEqual([]);
+  await writeTitle(container, "Coupon total");
+  await act(async () => press(named(container, "Save")));
+  expect(run.callsOf(issuesService.retitle)).toEqual([{ key: "WEB-214", title: "Coupon total" }]);
+  expect(titleField(container)).toBeNull();
+  page.hand = false;
+  const desk = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+  );
+  await writeTitle(desk.container, "Coupon total");
+  expect(named(desk.container, "Save") ?? named(desk.container, "Cancel")).toBeUndefined();
+});
+
+test("in the hand Back sends no half-typed title; Done does, and an untouched one closes", async () => {
+  const { run, container, back, pick } = await drawWindow();
+  await pick("WEB-214");
+  await writeTitle(container, "Coup");
+  await act(async () => titleField(container)?.blur());
+  await back();
+  expect(run.callsOf(issuesService.retitle)).toEqual([]);
+  // Another issue has its own title; this one's words wait, raising no keyboard.
+  await pick("WEB-221");
+  expect(titleField(container)).toBeNull();
+  await back();
+  await pick("WEB-214");
+  expect(titleField(container)?.value).toBe("Coup");
+  expect(document.activeElement).not.toBe(titleField(container));
+  await strike(titleField(container), "Enter");
+  expect(run.callsOf(issuesService.retitle)).toEqual([{ key: "WEB-214", title: "Coup" }]);
+  expect(titleField(container)).toBeNull();
+  await act(async () => press(container.querySelector("h1 button")));
+  await act(async () => titleField(container)?.blur());
+  expect(titleField(container)).toBeNull();
+});
+
+test.each([
+  ["the issue", { fails: true }],
+  ["its comments", { commentsFail: true }],
+])("in the hand an issue left while %s couldn't be read isn't looked at", async (_, failing) => {
+  const reading: Reading = { fails: false };
+  const { run, back, pick } = await drawWindow(reading);
+  await pick("WEB-214");
+  Object.assign(reading, failing);
+  await act(async () => run.set(issuesService.issues, movedOn()));
+  await back();
+  expect(run.callsOf(issuesService.look)).toEqual([]);
+});
+
+test("in the hand an issue left while its comments are being read again isn't looked at", async () => {
+  const { run, back, pick } = await drawWindow();
+  await pick("WEB-214");
+  run.on(issuesService.comments, () => new Promise<never>(() => {}));
+  await act(async () => run.set(issuesService.issues, movedOn()));
+  await back();
+  expect(run.callsOf(issuesService.look)).toEqual([]);
+});
+
+test("a comment's new lines are asked for as line breaks in the hand alone", async () => {
+  const { run, container } = await draw(
+    <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+  );
+  const field = container.querySelector<HTMLTextAreaElement>("textarea.jira-composer-field");
+  await write(field as HTMLTextAreaElement, "One\ntwo");
+  expect(named(container, "Send")).toBeUndefined();
+  await strike(field, "Enter");
+  expect(run.callsOf(issuesService.sendComment)).toEqual([
+    { key: "WEB-214", markdown: "One\ntwo" },
+  ]);
+});
+
 /** An issue's page on a site where WEB-214's description and comments are
  * these; each draw is a window of its own. */
 const reading = () => {
@@ -569,6 +1159,7 @@ const reading = () => {
     return draw(
       <IssuePage issueKey={issueKey} open={() => {}} client={testClient()} head />,
       null,
+      undefined,
       as,
       (run) => {
         run.on(issuesService.read, ({ key }) => ({
@@ -792,4 +1383,95 @@ test("earlier comments asked for over a kept copy show none twice", async () => 
   const back = await open("WEB-214");
   await act(async () => press(back.container.querySelector(".jira-more")));
   expect(commentsIn(back.container)).toEqual(["zeroth", "first", "second"]);
+});
+
+test("in the hand an issue's title and state are there at once with what its row offers, its description once it is read", async () => {
+  page.hand = true;
+  const { jira, open } = reading();
+  const first = await open("WEB-214", true);
+  expect(heading(first.container)).toBe("Payment page shows the wrong total after a coupon");
+  expect(first.container.querySelector('[aria-label="Status: In Review"]')).not.toBeNull();
+  expect(named(first.container, "Unassign")).toBeTruthy();
+  expect(first.container.textContent).toContain("Opening WEB-214…");
+  expect(named(first.container, "Edit description")).toBeUndefined();
+  await first.release();
+  expect(commentsIn(first.container)).toEqual(["first", "second"]);
+  expect(named(first.container, "Edit description")).toBeTruthy();
+  expect(first.asked()).toEqual({ issue: 1, comments: 1 });
+  // Gone back to, it shows as it was left, edited only once it is read again.
+  jira.comments.push("third");
+  const back = await open("WEB-214", true);
+  expect(commentsIn(back.container)).toEqual(["first", "second"]);
+  expect(named(back.container, "Edit description")).toBeUndefined();
+  await back.release();
+  expect(commentsIn(back.container)).toEqual(["first", "second", "third"]);
+  expect(named(back.container, "Edit description")).toBeTruthy();
+});
+
+test("in the hand an issue gone back to that couldn't be read again says so once over its kept copy, and tries again", async () => {
+  page.hand = true;
+  const connectedAs = structuredClone(connection);
+  const jira: Reading = { fails: false, description: "Before." };
+  const open = () =>
+    draw(
+      <IssuePage issueKey="WEB-214" open={() => {}} client={testClient()} head />,
+      null,
+      jira,
+      connectedAs,
+    );
+  await open();
+  Object.assign(jira, { fails: true, commentsFail: true });
+  const { container } = await open();
+  const described = () => container.querySelector(".jira-description")?.textContent;
+  expect(described()).toBe("Before.");
+  expect((container.textContent ?? "").split("Jira didn't answer.")).toHaveLength(2);
+  Object.assign(jira, { fails: false, commentsFail: false, description: "After." });
+  await act(async () => press(named(container, "Try again")));
+  expect(described()).toBe("After.");
+  expect(container.textContent).not.toContain("Jira didn't answer.");
+});
+
+test("what is saved on an issue of the list is read again once, as the list sees it", async () => {
+  page.hand = true;
+  const { jira, listed, open } = reading();
+  const drawn = await open();
+  drawn.run.on(issuesService.retitle, () => {
+    jira.updated = listed.updated + 1;
+    drawn.run.set(
+      issuesService.issues,
+      issuesNow().map((each) =>
+        each.key === "WEB-214"
+          ? { ...each, title: "Coupon total", updated: each.updated + 1 }
+          : each,
+      ),
+    );
+  });
+  await writeTitle(drawn.container, "Coupon total");
+  await strike(titleField(drawn.container), "Enter");
+  expect(heading(drawn.container)).toBe("Coupon total");
+  expect(drawn.asked()).toEqual({ issue: 2, comments: 2 });
+});
+
+test("in the hand the list says what Jira has more of, and a phone turned wide keeps what was searched", async () => {
+  page.hand = true;
+  const drawn = await draw(
+    <List
+      current={undefined}
+      watching={false}
+      open={() => {}}
+      openSite={() => {}}
+      disconnect={() => {}}
+      showWatching={() => {}}
+    />,
+  );
+  const cut = () => drawn.container.querySelector(".jira-cut")?.textContent;
+  expect(cut()).toBeUndefined();
+  await act(async () => drawn.run.set(issuesService.cut, { yours: true, watching: false }));
+  expect(cut()).toBe("Only those changed last. Jira has more.");
+  await searchOf(drawn.container).type("no such words");
+  expect(drawn.container.querySelector(".jira-none")?.textContent).toBe(
+    "None of those changed last has those words.",
+  );
+  await drawn.widen();
+  expect(searchOf(drawn.container).field.value).toBe("no such words");
 });

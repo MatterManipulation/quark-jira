@@ -26,3 +26,21 @@
   display: flex;
   justify-content: flex-end;
 }
+/* In the hand the form starts at the page's top, its button the bar's. */
+.jira-connect[data-place="hand"] {
+  place-items: start stretch;
+  overflow-y: auto;
+  padding: 8px var(--matter-gutter) 16px;
+}
+.jira-connect[data-place="hand"] .jira-connect-form {
+  width: 100%;
+  gap: 16px;
+}
+.jira-connect[data-place="hand"] p {
+  margin: 0;
+  font-size: var(--matter-size-body);
+  line-height: 1.45;
+}
+.jira-connect-actions[hidden] {
+  display: none;
+}

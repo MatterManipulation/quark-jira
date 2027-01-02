@@ -536,3 +536,111 @@
   display: grid;
   place-items: center;
 }
+
+/* ━━ In the hand ━━
+   One scroll from the title to the last comment, edge to edge, at Matter's
+   own sizes; Matter's head has the key and the bar has the comment's field. */
+.jira-page[data-place="hand"] .jira-page-body {
+  gap: 20px;
+  padding: 4px var(--matter-gutter) 12px;
+}
+.jira-page[data-place="hand"] .jira-page-title {
+  margin: 0;
+  font-size: var(--matter-size-large);
+  line-height: 1.25;
+}
+.jira-page[data-place="hand"] .jira-page-body :is(.jira-none, .jira-failure) {
+  margin: 0;
+  padding: 0;
+}
+.jira-hand-facts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: -8px;
+}
+.jira-hand-about {
+  margin: 0;
+  font-size: var(--matter-size-small);
+  line-height: 1.45;
+  color: var(--matter-text-secondary);
+}
+.jira-move {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: var(--matter-target);
+  padding: 0 16px;
+  border: 1px solid var(--matter-border);
+  border-radius: var(--matter-radius-pill);
+  background: var(--matter-raised);
+  font: inherit;
+  color: var(--matter-text-secondary);
+}
+.jira-move:active,
+.jira-move[aria-expanded="true"] {
+  background: var(--matter-press);
+}
+.jira-move > .jira-status {
+  gap: 8px;
+  font-size: var(--matter-size-body);
+}
+.jira-page[data-place="hand"] .jira-doc {
+  font-size: var(--matter-size-body);
+}
+.jira-page[data-place="hand"] .jira-doc h2 {
+  margin-bottom: 0.4em;
+  font-size: var(--matter-size-title);
+  color: var(--matter-text-strong);
+}
+.jira-page[data-place="hand"] .jira-doc :is(h3, h4, h5, h6) {
+  font-size: var(--matter-size-body);
+}
+.jira-page[data-place="hand"] .jira-doc :is(pre code, .jira-doc-table) {
+  font-size: var(--matter-size-code);
+}
+.jira-page[data-place="hand"]
+  :is(
+    section > h2,
+    .jira-more-fields > summary,
+    .jira-comment-time,
+    .jira-related-row .jira-status
+  ) {
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+.jira-page[data-place="hand"] .jira-related-row {
+  align-items: center;
+  min-height: var(--matter-row);
+}
+.jira-page[data-place="hand"] .jira-related-title {
+  font-size: var(--matter-size-body);
+  color: var(--matter-text-strong);
+}
+.jira-page[data-place="hand"] :is(.jira-related-relation, .jira-row-key, .jira-more-fields dl) {
+  font-size: var(--matter-size-small);
+}
+.jira-page[data-place="hand"] .jira-more-fields > summary {
+  align-content: center;
+  min-height: var(--matter-target);
+}
+.jira-page[data-place="hand"] .jira-comments {
+  margin-top: 0;
+}
+.jira-page[data-place="hand"] .jira-comment-list {
+  gap: 20px;
+}
+.jira-page[data-place="hand"] .jira-comment-author {
+  font-size: var(--matter-size-small);
+}
+.jira-page[data-place="hand"] .jira-description-field {
+  resize: none;
+  min-height: 40vh;
+  font-size: var(--matter-size-body);
+}
+.jira-page[data-place="hand"] .jira-page-foot {
+  padding: 0;
+}

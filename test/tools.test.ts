@@ -632,3 +632,59 @@ it.effect(
       expect(site.asked.some((asked) => asked.method === "PUT")).toBe(false);
     }),
 );
+
+it.effect("a description that isn't the one the person began from is kept, saying so", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    const issue = site.issue("WEB-231");
+    issue.description = doc("Theirs.");
+    const save = (over?: string) =>
+      quark.call(issuesService.setDescription, {
+        key: "WEB-231",
+        markdown: "Mine.",
+        ...(over === undefined ? {} : { over }),
+      });
+    expect(yield* Effect.flip(save("Before."))).toMatchObject({ _tag: "DESCRIPTION_CHANGED" });
+    expect(issue.description).toEqual(doc("Theirs."));
+    yield* save("Theirs.");
+    expect(JSON.stringify(issue.description)).toContain("Mine.");
+    yield* save();
+  }),
+);
+
+it.effect("a new line typed on a phone is a line break in Jira; elsewhere Markdown's space", () =>
+  Effect.gen(function* () {
+    const { quark, site } = yield* connected({ permissions: both });
+    const words = "One\n**two** `a`\nthree\n\n```\nx\ny\n```";
+    const breaks = (body: unknown) => JSON.stringify(body).split('"hardBreak"').length - 1;
+    const last = () => site.issue("WEB-231").comments.at(-1)?.body;
+    yield* quark.call(issuesService.sendComment, {
+      key: "WEB-231",
+      markdown: words,
+      breaks: true,
+    });
+    expect(last()).toMatchObject({
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "One" },
+            { type: "hardBreak" },
+            { type: "text", text: "two", marks: [{ type: "strong" }] },
+            { type: "text", text: " " },
+            { type: "text", text: "a", marks: [{ type: "code" }] },
+            { type: "hardBreak" },
+            { type: "text", text: "three" },
+          ],
+        },
+        { type: "codeBlock", content: [{ type: "text", text: "x\ny" }] },
+      ],
+    });
+    yield* quark.call(issuesService.sendComment, { key: "WEB-231", markdown: words });
+    expect(breaks(last())).toBe(0);
+    yield* quark.agent.call(issuesService.commentOnIssue, { key: "WEB-231", markdown: words });
+    expect(breaks(last())).toBe(0);
+    yield* quark.call(issuesService.setDescription, { key: "WEB-231", markdown: words });
+    expect(breaks(site.issue("WEB-231").description)).toBe(0);
+  }),
+);
